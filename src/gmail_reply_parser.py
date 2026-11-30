@@ -47,6 +47,7 @@ def message_to_evidence(message:Dict[str,Any])->Dict[str,Any]:
     _,from_email=parseaddr(from_raw)
     return {
         "message_id":str(message.get("id") or "")[:255],
+        "label_ids":list(message.get("labelIds") or []),
         "thread_id":str(message.get("threadId") or "")[:255],
         "from":from_raw[:1000],
         "from_email":from_email.strip().lower()[:500],

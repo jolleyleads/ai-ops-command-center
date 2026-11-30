@@ -16,7 +16,7 @@ from app import app, db, gmail_access_token, send_gmail
 from src.services import run_ai
 from src.outreach_copy import initial_email, primary_copy_sources, add_resume_attachment, RESUME_LINE, matches_initial_email
 from src.outreach_execution import validate_outreach_message, execute_outreach_send
-from src.followup_control import classify_inbound, followup_permission
+from src.followup_control import classify_inbound, followup_permission, prospect_reply_state
 from src.reply_booking_handoff import process_reply_to_booking
 from src.reply_booking import validate_reply_classification
 from src.google_calendar_provider import check_availability, create_event, get_event, reschedule_event, cancel_event
@@ -663,6 +663,8 @@ def _route_persisted_reply(lead: OutreachLead, reply: Dict[str, Any], now: datet
     if not evidence:
         return {"ok":False,"stage":"no_reply_evidence"}
     item=evidence[-1]
+    if item.get('from_email') and normalize_email(item['from_email'])!=normalize_email(lead.contact_email):
+        return {"ok":False,"stage":"unverified_inbound_sender"}
     text=current_reply_text(_clean(item.get("text"),20000))
     lead.follow_up_due_at=None
     lead.replied_at=lead.replied_at or now
@@ -739,12 +741,8 @@ def _route_persisted_reply(lead: OutreachLead, reply: Dict[str, Any], now: datet
             return {"ok":sent.get("ok") is True,"stage":"question_answered","classification":classification,"reply":sent}
         # Unsupported business commitments remain reviewable; acknowledge the
         # actual question without making up an answer.
-        if os.getenv('OPENAI_API_KEY') and _send_authorization_gate(lead,'automatic_reply').get('ok'):
-            from src.conversation_reply import contextual_reply
-            history=reply.get('conversation') or evidence
-            body=contextual_reply(history,text,clarification='I’ll need to check that with the team before giving you an answer.')
-            sent=_send_reply_for_message(lead,item,body)
-            return {"ok":sent.get('ok') is True,"stage":"question_review","classification":classification}
+        # Do not send a generic non-answer to unsupported questions. Keep
+        # them visible for review, and allow later verified replies to route.
         return {"ok":True,"stage":"question","classification":classification}
     if label!="interested":
         lead.status="responded";lead.follow_up_due_at=None;lead.replied_at=lead.replied_at or now;lead.last_error="REPLY_REQUIRES_REVIEW"
@@ -1495,7 +1493,7 @@ def process_due_followups(*, controlled_test_lead_id=None):
 
     processed=[]
     for lead in leads:
-        reply=_gmail_thread_reply_state(lead.gmail_thread_id) if lead.gmail_thread_id else {
+        reply=prospect_reply_state(_gmail_thread_reply_state(lead.gmail_thread_id),lead.contact_email) if lead.gmail_thread_id else {
             "ok":False,"stop":True,"reason":"MISSING_THREAD_ID","error":"missing Gmail thread id"
         }
         if reply.get("stop"):
@@ -1531,7 +1529,7 @@ def process_due_followups(*, controlled_test_lead_id=None):
             processed.append({"id":lead.id,"status":"error","error":lead.last_error})
             continue
 
-        final_reply=_gmail_thread_reply_state(lead.gmail_thread_id)
+        final_reply=prospect_reply_state(_gmail_thread_reply_state(lead.gmail_thread_id),lead.contact_email)
         if final_reply.get("stop"):
             if final_reply.get("replied"):
                 _persist_reply_evidence(lead,final_reply)

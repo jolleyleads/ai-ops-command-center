@@ -21,6 +21,9 @@ def classify_inbound(messages:Iterable[Dict[str,Any]],sender_email:str="")->Dict
     inbound=[]
     for msg in messages or []:
         if not isinstance(msg,dict):continue
+        # Gmail's SENT label is provider evidence, including mail sent via
+        # aliases or an OAuth identity different from the configured From.
+        if "SENT" in (msg.get("label_ids") or []):continue
         from_value=_clean(msg.get("from"),1000).lower()
         parsed_from=_clean(msg.get("from_email"),500).lower() or parseaddr(from_value)[1].lower().strip()
         if sender and parsed_from==sender:continue
@@ -37,6 +40,21 @@ def classify_inbound(messages:Iterable[Dict[str,Any]],sender_email:str="")->Dict
         "reason":"OPT_OUT" if opted else "INBOUND_REPLY",
         "reply_evidence":inbound,
     }
+
+def prospect_reply_state(state:Dict[str,Any],contact_email:str)->Dict[str,Any]:
+    """Only the intended recipient may trigger a conversational reply."""
+    if not state.get("ok") or not state.get("replied"):return state
+    recipient=_clean(contact_email,500).lower()
+    evidence=[e for e in state.get("reply_evidence") or []
+              if recipient and _clean(e.get("from_email"),500).lower()==recipient]
+    if not evidence:
+        # Unknown senders, bounces and forwarded messages need review;
+        # don't send either a conversational reply or a cold follow-up.
+        return dict(state,replied=False,stop=True,reason="UNVERIFIED_INBOUND_SENDER",reply_evidence=[])
+    evidence.sort(key=lambda e:int(e.get("internal_date") or 0) if str(e.get("internal_date") or "").isdigit() else 0)
+    opted=[e for e in evidence if OPT_OUT_RE.search(e.get("text") or "")]
+    if opted:evidence=[e for e in evidence if e is not opted[-1]]+[opted[-1]]
+    return dict(state,reply_evidence=evidence,opted_out=bool(opted),reason="OPT_OUT" if opted else "INBOUND_REPLY")
 
 def followup_permission(*,reply_state:Dict[str,Any],follow_up_count:int,max_followups:int,thread_id:str,contact_email:str)->Dict[str,Any]:
     reasons=[]
