@@ -166,7 +166,7 @@ def protect_login_response(response):
             identity['proof'] = _proof(identity)
             session['google_identity'] = identity
         session.permanent = True
-    if request.path == '/login' or request.path.startswith('/auth/'):
+    if request.path in {'/login','/chat-operator'} or request.path.startswith('/auth/'):
         response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
                                  'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff'})
     return response
@@ -176,9 +176,10 @@ def protect_login_response(response):
 def chat_access():
     """Public capability hints; private data and tokens remain protected."""
     from outreach_automation import _operator_session_authorized
-    from workspace_security import current_workspace, OWNER
+    from workspace_security import current_workspace, OWNER, trial_remaining
     signed_in=_operator_session_authorized()
-    response=app.json.response({'signed_in':signed_in,'research_available':True,
+    remaining=None if signed_in else trial_remaining()
+    response=app.json.response({'signed_in':signed_in,'research_available':signed_in or remaining>0,'trial_remaining_seconds':remaining,
                                'workspace_available':signed_in,'sending_available':signed_in and current_workspace()==OWNER,
                                'drafting_available':signed_in and current_workspace()==OWNER,
                                'login_url':'/login','return_url':'/chat-operator'})
