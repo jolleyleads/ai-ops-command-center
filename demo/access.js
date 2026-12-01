@@ -15,13 +15,14 @@
   campaign.disabled=true;mode.value='research';document.getElementById('prepare').disabled=true;
   window.workspaceAccessReady=requestJSON(API+'/api/chat/access',{cache:'no-store'}).then(function(access){
     window.workspaceAccess=access;
+    var paidMenu=document.getElementById("paid-workspace-menu"),upgradeLink=document.getElementById("trial-upgrade");if(paidMenu)paidMenu.hidden=!access.signed_in;if(upgradeLink)upgradeLink.hidden=!!access.signed_in;
     var accountLabel=document.getElementById("sidebar-account-label");if(accountLabel)accountLabel.textContent=access.signed_in?"Your workspace":"Public research";
     if(window.applyWorkspacePreferences)window.applyWorkspacePreferences();
     campaign.disabled=!access.sending_available;
     document.getElementById('prepare').disabled=!access.drafting_available;
     document.getElementById('prepare').title=access.drafting_available?'Prepare verified drafts without sending':'Sign in to save leads and prepare drafts';
     if(access.signed_in){note.textContent=access.sending_available?'Workspace connected. Research prepares verified contacts and drafts. Use Activate all with email above your results to start a batch.':'Your workspace is connected. Campaign drafting and sending require a separately connected mailbox.';}
-    else{mode.value='research';note.innerHTML='Research is available. <a href="/login">Sign in to verify contacts and activate outreach</a>.';}
+    else{mode.value='research';note.innerHTML='Free trial: Settings, Import Leads and New Chat. <a href="/static/invoice.html">Unlock full access</a> or <a href="/login">sign in</a>.';}
     if(window.syncComposerState)window.syncComposerState();
     return access;
   }).catch(function(){note.textContent='Research is available. Workspace access could not be checked; refresh before sending.';return window.workspaceAccess;});
