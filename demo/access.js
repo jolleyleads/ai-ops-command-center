@@ -22,7 +22,7 @@
     document.getElementById('prepare').disabled=!access.drafting_available;
     document.getElementById('prepare').title=access.drafting_available?'Prepare verified drafts without sending':'Sign in to save leads and prepare drafts';
     if(access.signed_in){note.textContent=access.sending_available?'Workspace connected. Research prepares verified contacts and drafts. Use Activate all with email above your results to start a batch.':'Your workspace is connected. Campaign drafting and sending require a separately connected mailbox.';}
-    else{mode.value='research';note.innerHTML='Free trial: Settings, Import Leads and New Chat. <a href="/static/invoice.html">Unlock full access</a> or <a href="/login">sign in</a>.';}
+    else{mode.value='research';var end=Date.now()+Math.max(0,Number(access.trial_remaining_seconds)||0)*1000;function countdown(){var left=Math.max(0,end-Date.now());if(!left){window.location.replace('/static/invoice.html?trial=expired');return;}var minutes=Math.ceil(left/60000);note.innerHTML='48-hour free trial · '+Math.floor(minutes/60)+'h '+(minutes%60)+'m left. <a href="/static/invoice.html">Unlock full access</a> or <a href="/login">sign in</a>.';setTimeout(countdown,Math.min(1000,left));}countdown();}
     if(window.syncComposerState)window.syncComposerState();
     return access;
   }).catch(function(){note.textContent='Research is available. Workspace access could not be checked; refresh before sending.';return window.workspaceAccess;});
