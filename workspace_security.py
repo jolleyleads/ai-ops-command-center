@@ -7,8 +7,9 @@ import hashlib
 import hmac
 import os
 import secrets
+import time
 from urllib.parse import urlsplit
-from flask import request, session, jsonify, has_request_context
+from flask import request, session, jsonify, has_request_context, redirect
 from sqlalchemy import exists, and_, or_, cast, String, false
 from app import app, db
 
@@ -72,6 +73,20 @@ def _deny(message,code=401):
     return response
 
 
+TRIAL_SECONDS=48*60*60
+TRIAL_ENDPOINTS={'chat_operator_ui','test_smart_search','create_research_job','get_research_job','preview_selected_workflow'}
+
+def trial_remaining():
+    """Browser-scoped 48-hour trial using the signed Flask session."""
+    now=int(time.time())
+    started=session.get('automake_trial_started')
+    if started is None:
+        started=now
+        session['automake_trial_started']=started
+        session.permanent=True
+    if type(started) is not int or started>now:return 0
+    return max(0,TRIAL_SECONDS-(now-started))
+
 PUBLIC={'index','chat_operator_ui','customer_dashboard_script','customer_access_script','automake_logo',
         'login','customer_login','google_login','google_callback','customer_session','customer_logout',
         'chat_access','health','api_health','test_smart_search','create_research_job','get_research_job',
@@ -86,6 +101,12 @@ def protect_workspace_routes():
     if request.method not in {'GET','HEAD','OPTIONS'} and origin:
         if urlsplit(origin).netloc!=request.host:
             return _deny('Cross-origin request rejected.',403)
+    if endpoint in TRIAL_ENDPOINTS and not current_workspace() and not trial_remaining():
+        if endpoint=='chat_operator_ui':
+            response=redirect('/static/invoice.html?trial=expired',303)
+            response.headers['Cache-Control']='no-store'
+            return response
+        return _deny('Your 48-hour free trial has ended. Activate full access to continue.',402)
     if endpoint in {'create_research_job','get_research_job','cancel_research_job'}:
         workspace=research_workspace(create=endpoint=='create_research_job')
         job_id=(request.view_args or {}).get('job_id')
