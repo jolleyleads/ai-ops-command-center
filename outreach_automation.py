@@ -22,7 +22,10 @@ from src.reply_booking import validate_reply_classification
 from src.google_calendar_provider import check_availability, create_event, get_event, reschedule_event, cancel_event
 from src.outreach_safety import normalize_email, send_key, suppression_gate, send_attempt_gate
 from src.gmail_reply_parser import message_to_evidence
-from src.automatic_reply_router import classify_reply, extract_explicit_booking, current_reply_text
+from src.automatic_reply_router import (
+    accepts_single_offer, classify_reply, current_reply_text, extract_explicit_booking,
+    interpret_unfamiliar_reply, requires_confirmation,
+)
 from src.booking_safety import booking_key, google_event_id, attempt_gate
 from src.qualification import qualify_lead, QUALIFIED
 from src.operational_state import state_snapshot
@@ -689,11 +692,32 @@ def _route_persisted_reply(lead: OutreachLead, reply: Dict[str, Any], now: datet
                 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
                 pending_date=datetime.fromisoformat(saved["pending_date"]).astimezone(ZoneInfo(saved["timezone"]))
             except (ValueError,KeyError,ZoneInfoNotFoundError):pass
-    classification=classify_reply(text)
     offer=OperatorAuditEvent.query.filter_by(lead_id=lead.id,action="scheduling_offer").order_by(OperatorAuditEvent.id.desc()).first()
-    if classification.get('classification')=='unclear' and offer and previous and re.fullmatch(r"(?:that works|works for me|perfect|okay|ok)[.!\s]*",text,re.I):
-        if json.loads(offer.request_json or '{}').get('message_id')==previous.message_id:
+    candidate=None
+    if offer and current and previous:
+        try:
+            saved=json.loads(offer.request_json or '{}')
+            slots=saved.get('slots') or []
+            if (saved.get('message_id')==previous.message_id and len(slots)==1
+                    and (not current.thread_id or not previous.thread_id or current.thread_id==previous.thread_id)):
+                start=datetime.fromisoformat(slots[0]['start'])
+                if start.tzinfo and start>datetime.now(start.tzinfo):
+                    candidate=slots[0]
+        except (ValueError, TypeError, KeyError, AttributeError):
+            pass
+    confirmed_offer=candidate if candidate and accepts_single_offer(text) else None
+    classification=classify_reply(text)
+    model_only_interest=False
+    if classification.get('classification')=='unclear':
+        if confirmed_offer or accepts_single_offer(text) or (candidate and requires_confirmation(text)):
             classification=validate_reply_classification(text,{'classification':'interested'})
+        elif not requires_confirmation(text):
+            # The model can interpret unfamiliar intent, not authorize a booking.
+            # Only send minimal text context, never credentials or the full mailbox.
+            earlier=current_reply_text(previous.body_text or '') if previous else ''
+            classification=classify_reply(text, lambda fresh: interpret_unfamiliar_reply(
+                fresh, previous=earlier, has_offer=candidate is not None))
+            model_only_interest=classification.get('classification')=='interested'
     if not classification.get("signals",{}).get("opt_out") and re.fullmatch(r"(?:please\s+)?(?:cancel|call off)\s+(?:my |our |the )?(?:appointment|meeting|call)(?:\s+please)?[.!\s]*",text,re.I):
         appointment=OutreachBookingAttempt.query.filter_by(lead_id=lead.id,status="confirmed").order_by(OutreachBookingAttempt.updated_at.desc()).first()
         if appointment:
@@ -762,6 +786,17 @@ def _route_persisted_reply(lead: OutreachLead, reply: Dict[str, Any], now: datet
     if previous_unavailable and previous_unavailable.start:
         try:prior_date=datetime.fromisoformat(previous_unavailable.start)
         except ValueError:pass
+    if requires_confirmation(text):
+        lead.status="interested" if lead.status!="booked" else lead.status
+        body="No problem. Let me know once you’re sure what time works for you, and I’ll check my calendar."
+        sent=_send_reply_for_message(lead,item,body)
+        return {"ok":sent.get("ok") is True,"stage":"awaiting_confirmation","classification":classification,"reply":sent}
+    if model_only_interest:
+        # An AI reading of slang gets a conversational response, never a calendar write.
+        ask="Glad you’re interested. What day and time works for a quick call?"
+        sent=_send_reply_for_message(lead,item,ask)
+        lead.status="interested" if lead.status!="booked" else lead.status
+        return {"ok":sent.get("ok") is True,"stage":"interested","classification":classification,"reply":sent}
     parsed=interpret_booking(text,prior_date=prior_date)
     if parsed.get('reason')=='RELATIVE_DATE_REQUIRES_CONFIRMATION':
         from src.scheduling_dates import resolve_relative_proposal
@@ -777,24 +812,18 @@ def _route_persisted_reply(lead: OutreachLead, reply: Dict[str, Any], now: datet
                 if sent.get('ok'):
                     _audit_actor(lead.id,'scheduling_offer',{'message_id':_clean(item.get('message_id'),255),'slots':[proposal]},{'stage':'offered'},'system')
                 return {'ok':sent.get('ok') is True,'stage':'awaiting_confirmation','reply':sent,'classification':classification}
-    # A prospect can accept a single explicitly offered slot without
-    # retyping it. Multiple alternatives are never treated as consent.
-    accepted=None
-    if offer and previous and re.fullmatch(r"(?:yes|sure|sounds good|that works|works for me|perfect|okay|ok)[.!\s]*",text,re.I):
-        saved=json.loads(offer.request_json or '{}')
-        if saved.get('message_id')==previous.message_id and len(saved.get('slots') or [])==1:
-            candidate=saved['slots'][0]
-            if datetime.fromisoformat(candidate['start'])>datetime.now(datetime.fromisoformat(candidate['start']).tzinfo):
-                accepted=candidate
     # Keep the existing extraction contract so command recovery, provider
     # reconciliation, and test adapters remain unchanged for ordinary replies.
-    booking=accepted or (extract_explicit_booking(text) if prior_date is None else
+    booking=confirmed_offer or (extract_explicit_booking(text) if prior_date is None else
              {key:parsed[key] for key in ("start","end","timezone")})
     booking["attendee_email"]=lead.contact_email
     # Missing explicit ISO start/end/timezone means interested, not booking-ready.
     if not booking.get("start") or not booking.get("end") or not booking.get("timezone"):
         lead.status="interested";lead.follow_up_due_at=None;lead.replied_at=lead.replied_at or now;lead.last_error=""
-        sent=_send_reply_for_message(lead,item,parsed["clarification"] or "What date and time works for you? I’ll check my calendar.")
+        clarification=parsed["clarification"] or "What date and time works for you? I’ll check my calendar."
+        if accepts_single_offer(text) and not candidate and not parsed.get("pending_date"):
+            clarification="Sounds good. What day and time works for a quick call?"
+        sent=_send_reply_for_message(lead,item,clarification)
         if not sent.get("ok"):lead.last_error="AUTOMATIC_REPLY_REQUIRES_REVIEW"
         elif parsed.get("pending_date"):
             _audit_actor(lead.id,"scheduling_date_pending",{"message_id":_clean(item.get("message_id"),255),
