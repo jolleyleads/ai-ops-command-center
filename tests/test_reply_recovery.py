@@ -459,3 +459,54 @@ def test_previously_unclear_weekday_reply_resumes_once(env,monkeypatch):
     assert len(sent)==1 and 'Wednesday' in sent[0]['body'] and 'what time' in sent[0]['body']
     assert scanner.scan_real_inbound_replies()['processed'][0]['stage']=='already_processed'
     assert len(sent)==1
+
+
+@pytest.mark.parametrize("text,variant,stage", [
+    ("Yes, that works.", "single", "booked"),
+    ("yeh that workz, thx!", "single", "booked"),
+    ("bet, lock it in", "single", "booked"),
+    ("I'm down", "none", "interested"),
+    ("Yes, that works.", "multiple", "interested"),
+    ("Yes, that works.", "expired", "interested"),
+    ("Yes, that works.", "other_thread", "interested"),
+    ("Yeah that works if I can get coverage", "single", "awaiting_confirmation"),
+    ("Yup, maybe at 4 PM instead", "single", "awaiting_confirmation"),
+    ("Yeah but how much does it cost?", "single", "question"),
+    ("Stop emailin me, yes", "single", "opted_out"),
+    ("id be up for chattin abt it", "single", "interested"),
+])
+def test_contextual_reply_routes_only_certain_single_slots(env, monkeypatch, text, variant, stage):
+    lead=oa.OutreachLead(company="Example",contact_email="owner@example.com",subject="Hello",
+                         status="sent",gmail_thread_id="thread")
+    oa.db.session.add(lead)
+    oa.db.session.flush()
+    if variant!="none":
+        oa.db.session.add(oa.OutreachReplyEvidence(lead_id=lead.id,message_id="prior",thread_id="thread",
+            from_email=lead.contact_email,body_text="Would tomorrow afternoon work?"))
+        year=2020 if variant=="expired" else 2030
+        slot=dict(start=f"{year}-11-22T15:00:00-05:00",end=f"{year}-11-22T15:30:00-05:00",
+                  timezone="America/New_York")
+        oa._audit_actor(lead.id,"scheduling_offer",{"message_id":"prior","slots":[slot]*(
+            2 if variant=="multiple" else 1)},{"stage":"offered"},"system")
+    reply=oa.OutreachReplyEvidence(lead_id=lead.id,message_id="latest",
+        thread_id="different" if variant=="other_thread" else "thread",
+        from_email=lead.contact_email,body_text=text)
+    oa.db.session.add(reply)
+    oa.db.session.commit()
+    sent=[];bookings=[]
+    monkeypatch.setattr(oa,"_qualification_gate",lambda _ : {"ok":True})
+    monkeypatch.setattr(oa,"_safe_send",lambda *a,**kw:sent.append(kw) or {"ok":True})
+    monkeypatch.setattr(oa,"check_availability",lambda req:dict(ok=True,available=True,
+        checked_start=req["start"],checked_end=req["end"]))
+    monkeypatch.setattr(oa,"_calendar_create_via_command",lambda lead,req,**kw:bookings.append(req)
+        or dict(ok=True,event_id=kw["idempotency_key"],start=req["start"],end=req["end"]))
+    monkeypatch.setattr(oa,"interpret_unfamiliar_reply",lambda fresh,**kwargs:
+        {"classification":"interested"} if fresh.startswith("id be") else {"classification":"unclear"})
+    result=oa._route_persisted_reply(lead,{"reply_evidence":[{"message_id":"latest","text":text}]},
+                                     datetime.utcnow())
+    assert result["stage"]==stage, result
+    assert bool(bookings)==(stage=="booked")
+    if bookings:
+        assert bookings[0]["start"]=="2030-11-22T15:00:00-05:00"
+    if stage in {"opted_out","question"}:
+        assert not sent
