@@ -89,7 +89,7 @@ def trial_remaining():
 
 PUBLIC={'index','chat_operator_ui','customer_dashboard_script','customer_access_script','automake_logo',
         'login','customer_login','google_login','google_callback','customer_session','customer_logout',
-        'chat_access','health','api_health','test_smart_search','create_research_job','get_research_job',
+        'create_customer_invoice','customer_invoice_status','chat_access','health','api_health','test_smart_search','create_research_job','get_research_job',
         'cancel_research_job','operator_login','static'}
 
 @app.before_request
@@ -116,7 +116,7 @@ def protect_workspace_routes():
     if endpoint=='gmail_oauth_callback' and isinstance(session.get('google_login'),dict):return None
     if endpoint=='preview_selected_workflow':
         return None  # Read-only resolver checks lead ownership or this browser's research session.
-    if endpoint in PUBLIC:return None
+    if endpoint in PUBLIC or endpoint=='verify_customer_payment':return None
     if endpoint in {'process_followups','process_inbound_replies'}:
         return None  # Both routes independently require the canonical cron token.
     from src.acceptance_auth import acceptance_claims, request_key
