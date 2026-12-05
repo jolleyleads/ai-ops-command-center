@@ -10,6 +10,7 @@ from flask import jsonify, redirect, request, session
 
 import app as app_module
 from app import app, db
+from src import customer_google_flow as customer_google
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -126,6 +127,12 @@ def _refresh_access_token(refresh_token):
 
 
 def gmail_access_token():
+    if customer_google.tenant_mode():
+        conf = customer_google.settings()
+        row = db.session.get(GmailOAuthConnection, 1)
+        if not conf or not row or (row.email or "").casefold() != conf[3]:
+            raise RuntimeError("Connect your own Google account first.")
+        return _refresh_access_token(row.refresh_token)
     direct = os.getenv("GMAIL_ACCESS_TOKEN", "").strip()
     if direct:
         return direct
@@ -185,6 +192,8 @@ def gmail_connect_page():
 
 @app.route("/connect/gmail", methods=["GET"])
 def connect_gmail():
+    if customer_google.tenant_mode():
+        return customer_google.start("consent")
     client_id, client_secret = _client_credentials()
     if not client_id or not client_secret:
         return "Google OAuth client ID/secret are not configured on Render.", 503
@@ -194,6 +203,11 @@ def connect_gmail():
 
 @app.route("/oauth/google/callback", methods=["GET"])
 def gmail_oauth_callback():
+    if customer_google.tenant_mode():
+        return customer_google.protected("Use your private Google setup link.", 400)
+    if request.args.get("state", "").startswith("amg1."):
+        lookup = app.extensions.get("automake_customer_google_route", lambda _: None)
+        return customer_google.broker(lookup)
     # Identity sign-in may reuse this already-registered callback. Dispatch only
     # a matching browser-bound identity state; never change the mailbox grant.
     pending = session.get('google_login')

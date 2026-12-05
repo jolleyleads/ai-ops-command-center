@@ -38,7 +38,8 @@ def register_invoice_provisioning(app, db, *, owner_session=None, csrf_token=Non
         render_resources = db.Column(db.JSON, nullable=False)
 
     def enabled():
-        return os.getenv("AUTOMAKE_INVOICE_QUEUE_ENABLED") == "true"
+        return (os.getenv("AUTOMAKE_INVOICE_QUEUE_ENABLED") == "true"
+                and os.getenv("AUTOMAKE_CUSTOMER_INSTANCE") != "true")
 
     def hashed(value):
         return hashlib.sha256(value.encode()).hexdigest()
@@ -164,6 +165,13 @@ def register_invoice_provisioning(app, db, *, owner_session=None, csrf_token=Non
         return {"ok": True, "invoice_id": inv.id,
                 "state": job.state if job else "queued"}, 202
 
+    def verified_google_route(tenant_id):
+        job = db.session.get(Provisioning, "AM-" + tenant_id)
+        if not job or job.state not in {"google_ready", "ready"}:
+            return None
+        return job.render_resources.get("verified_customer_web_url")
+
+    app.extensions["automake_customer_google_route"] = verified_google_route
     return Invoice, Provisioning
 
 

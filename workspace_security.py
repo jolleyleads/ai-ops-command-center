@@ -30,6 +30,10 @@ def current_workspace():
     from customer_auth import google_session_authorized
     if google_session_authorized():
         email=session['google_identity']['email'].casefold()
+        from src import customer_google_flow
+        if customer_google_flow.tenant_mode():
+            conf = customer_google_flow.settings()
+            return OWNER if conf and email == conf[3] else None
         owner_emails={x.strip().casefold() for x in os.getenv('AUTOMAKE_WORKSPACE_OWNER_EMAILS','jolleyleads@gmail.com,neyolabs@gmail.com').split(',') if x.strip()}
         return OWNER if email in owner_emails else 'customer-'+hashlib.sha256(email.encode()).hexdigest()
     if oa._operator_authorized() or oa._operator_session_authorized():return OWNER
@@ -88,7 +92,7 @@ def trial_remaining():
     return max(0,TRIAL_SECONDS-(now-started))
 
 PUBLIC={'index','chat_operator_ui','customer_dashboard_script','customer_access_script','automake_logo',
-        'login','customer_login','google_login','google_callback','customer_session','customer_logout',
+        'login','customer_login','google_login','google_callback','customer_google_return','customer_session','customer_logout',
         'create_customer_invoice','customer_invoice_status','chat_access','health','api_health','test_smart_search','create_research_job','get_research_job',
         'cancel_research_job','operator_login','static'}
 
@@ -113,7 +117,8 @@ def protect_workspace_routes():
         if job_id and not (owns('research',job_id,workspace) or (session.get('research_workspace') and owns('research',job_id,session['research_workspace']))):
             return _deny('Search not found.',404)
         return None
-    if endpoint=='gmail_oauth_callback' and isinstance(session.get('google_login'),dict):return None
+    if endpoint=='gmail_oauth_callback' and (isinstance(session.get('google_login'),dict)
+            or request.args.get('state','').startswith('amg1.')):return None
     if endpoint=='preview_selected_workflow':
         return None  # Read-only resolver checks lead ownership or this browser's research session.
     if endpoint in PUBLIC or endpoint=='verify_customer_payment':return None
