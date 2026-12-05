@@ -1,0 +1,40 @@
+# Test resources only. Do not point this at the live AutoMake deployment.
+databases:
+  - name: automake-isolation-pilot-db
+    databaseName: automake_604ac5fca2ab416690d2
+    region: oregon
+    plan: basic-256mb
+    postgresMajorVersion: "16"
+    diskSizeGB: 1
+    ipAllowList: []
+services:
+  - type: web
+    name: automake-isolation-pilot
+    region: oregon
+    runtime: python
+    plan: starter
+    branch: dot/isolated-render-pilot
+    autoDeployTrigger: off
+    buildCommand: pip install -r requirements.txt
+    startCommand: >-
+      python -c 'import os; from sqlalchemy import create_engine, text; e=create_engine(os.environ["DATABASE_URL"]); c=e.connect(); assert c.execute(text("SELECT current_database()")).scalar_one()=="automake_604ac5fca2ab416690d2", "Pilot database mismatch"; c.close(); print("PILOT_DB_ISOLATION_VERIFIED")' && exec gunicorn commercial_app:app
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: automake-isolation-pilot-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: OPERATOR_CONTROL_TOKEN
+        generateValue: true
+      - key: AUTOMAKE_CUSTOMER_INSTANCE
+        value: "true"
+      - key: AUTOMAKE_CUSTOMER_ID
+        value: "604ac5fca2ab416690d2"
+      - key: AUTOMAKE_CUSTOMER_EMAIL
+        sync: false
+      - key: AUTOMAKE_CUSTOMER_OUTREACH_ENABLED
+        value: "false"
+      - key: AUTOMAKE_INVOICE_QUEUE_ENABLED
+        value: "false"
