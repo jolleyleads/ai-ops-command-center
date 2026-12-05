@@ -86,3 +86,8 @@ def test_never_guesses_or_attributes_company_mailbox_to_a_person():
         hit = lookup(person={**PERSON, "email": email, "evidence_quote": q},
                      html="<article>" + q + "</article>")["aircooledsolutions.com"][0]
         assert not hit.get("email")
+
+
+def test_matching_quote_cannot_assign_someone_elses_job_title():
+    q = "Billy Weinreich is a technician. The owner is Carla Smith."
+    assert not lookup(person={**PERSON, "evidence_quote": q}, html="<p>" + q + "</p>")
