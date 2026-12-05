@@ -9,6 +9,8 @@ from urllib.parse import urlencode
 
 import requests
 from flask import redirect, request, session
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request
 from google.oauth2.id_token import verify_oauth2_token
@@ -146,3 +148,23 @@ def finish():
         db.session.rollback()
         return protected("Google was authorized but the workspace could not save it.", 500)
     return protected(redirect("/gmail?connected=1", 303), 303)
+
+def readiness():
+    """Prove this is the newly provisioned app and it can read its own database."""
+    from app import db
+    conf = settings()
+    challenge = request.args.get("challenge", "")
+    if not conf or not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge):
+        return protected({"ok":False}, 404)
+    tenant, key, *_ = conf
+    if request.host_url.rstrip("/") != customer_origin(tenant) or db.engine.dialect.name != "postgresql":
+        return protected({"ok":False}, 404)
+    expected_db = "automake_" + tenant
+    try:
+        if db.session.execute(text("SELECT current_database()")).scalar() != expected_db:
+            return protected({"ok":False}, 503)
+    except SQLAlchemyError:
+        db.session.rollback()
+        return protected({"ok":False}, 503)
+    proof = hmac.new(key.encode(), challenge.encode(), hashlib.sha256).hexdigest()
+    return protected({"ok":True,"proof":proof}, 200)

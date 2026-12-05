@@ -107,6 +107,11 @@ def google_login():
     return redirect('https://accounts.google.com/o/oauth2/v2/auth?' + urlencode(params))
 
 
+@app.get('/api/customer-instance/readiness')
+def customer_instance_readiness():
+    return customer_google.readiness()
+
+
 @app.get('/oauth/google/customer-return')
 def customer_google_return():
     return customer_google.finish()

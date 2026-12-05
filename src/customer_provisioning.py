@@ -125,7 +125,13 @@ def register_invoice_provisioning(app, db, *, owner_session=None, csrf_token=Non
         if not inv or not token or not hmac.compare_digest(inv.status_token_hash, hashed(token)):
             return response({"ok": False}, 404)
         job = db.session.get(Provisioning, inv.id)
-        return response({"ok": True, "state": job.state if job else "awaiting_verification"})
+        result = {"ok": True, "state": job.state if job else "awaiting_verification"}
+        if job and job.state in {"google_ready", "ready"}:
+            from src.customer_google_broker import customer_origin
+            url = job.render_resources.get("verified_customer_web_url")
+            if url == customer_origin(inv.id[3:]):
+                result["setup_url"] = url + "/auth/google"
+        return response(result)
 
     @app.post("/api/internal/customer-invoices/<invoice_id>/verify-payment")
     def verify_customer_payment(invoice_id):
@@ -172,6 +178,7 @@ def register_invoice_provisioning(app, db, *, owner_session=None, csrf_token=Non
         return job.render_resources.get("verified_customer_web_url")
 
     app.extensions["automake_customer_google_route"] = verified_google_route
+    app.extensions["automake_invoice_models"] = Invoice, Provisioning
     return Invoice, Provisioning
 
 

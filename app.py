@@ -330,7 +330,14 @@ def gmail_access_token():
 
     return r.json()["access_token"]
 
+def customer_outreach_paused():
+    return (os.getenv("AUTOMAKE_CUSTOMER_INSTANCE") == "true"
+            and os.getenv("AUTOMAKE_CUSTOMER_OUTREACH_ENABLED") != "true")
+
+
 def send_gmail(to, subject, body, from_email=None):
+    if customer_outreach_paused():
+        raise RuntimeError("Outreach is turned off in this workspace.")
     token = gmail_access_token()
 
     from_email = from_email or os.environ.get(
@@ -370,6 +377,8 @@ def send_gmail(to, subject, body, from_email=None):
     return r.json()
 
 def send_sms(to, body, from_number=None):
+    if customer_outreach_paused():
+        raise RuntimeError("Outreach is turned off in this workspace.")
     sid = os.environ.get("TWILIO_ACCOUNT_SID")
     token = os.environ.get("TWILIO_AUTH_TOKEN")
 
