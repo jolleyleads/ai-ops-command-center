@@ -95,11 +95,13 @@ def _confirm(company, person, url, fetch):
     quote = " ".join(str(person.get("evidence_quote") or "").split())
     website = company["website"]
     # Avoid matching a title elsewhere on a page or trusting a model-generated source.
+    joiner = r"\s*(?:(?:[,|:;()—–-]\s*)|(?:is\s+(?:the\s+)?))?"
+    name_title = re.compile(r"(?:\b" + re.escape(name) + joiner + re.escape(role) +
+                            r"\b|\b" + re.escape(role) + joiner + re.escape(name) + r"\b)", re.I)
     if (not 5 <= len(name) <= 75 or not 2 <= len(name.split()) <= 5
             or any(not (ch.isalpha() or ch in " .'’-") for ch in name)
             or not _ALLOWED_ROLE.fullmatch(role) or not 12 <= len(quote) <= 260
-            or not re.search(r"\b"+re.escape(name)+r"\b", quote, re.I)
-            or not re.search(r"\b"+re.escape(role)+r"\b", quote, re.I)
+            or not name_title.search(quote)
             or _HISTORY.search(quote) or not _allowed_source(url, website)):
         return None
     # Only the public source is fetched; no customer data is sent to it.
