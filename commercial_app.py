@@ -68,6 +68,13 @@ import src.progressive_campaign  # noqa: F401
 import src.owned_research  # noqa: F401
 import omniscope_integration  # noqa: F401
 
+# The invoice API is dormant until the payment/provisioning control plane is configured.
+from app import db
+from src.customer_provisioning import register_invoice_provisioning
+register_invoice_provisioning(app, db)
+with app.app_context():
+    db.create_all()
+
 rag_research.init_rag_tables()
 
 from owner_test_cleanup import run_startup_cleanup
