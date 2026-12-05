@@ -234,7 +234,7 @@ def view(lead, record=None):
          'contact_check':{'mailbox_verified':verified,'named_contact':bool(address and person_email_supported(assessment,address))}}
     # Show useful provider results even when public sources only have an inbox.
     # They never overwrite the persisted recipient or public-source evidence.
-    provider_person=next((p for p in record.get('research_contacts') or [] if p.get('email')),None)
+    provider_person=next((p for p in record.get('research_contacts') or [] if p.get('email') and not p.get('research_only')),None)
     if provider_person and (not named or not address):
         from src.mailbox_verification import current
         check=provider_person.get('mailbox_validation') or {}
@@ -342,6 +342,16 @@ def run(campaign, *, save_contacts=True):
     checkpoint('business_results_ready',businesses=[{**c,'owned_contact_research':True,'provider_contact_research':True,
         'research_source':'AutoHunt','contact_status':'Collecting public contacts'} for c in companies[:limit]],discovered=len(companies),requested=limit,research_intent=intent)
     wants_people='decision_maker' in intent['fields']
+    web_people={}
+    if wants_people and save_contacts:
+        from src.web_decision_makers import enabled as public_names_enabled, lookup as public_names
+        if public_names_enabled():
+            try:
+                checkpoint('researching_more_sources',requested=limit)
+                web_people,diagnostic=public_names(companies,location,campaign['query'])
+                if diagnostic:diagnostics.append(diagnostic)
+            except TimeoutError:
+                diagnostics.append('Public name lookup reached its time limit; other sources remain available.')
     def ready(row):
         people=row.get('decision_makers') or []
         named=bool(row.get('contact_name') or people)
@@ -370,10 +380,17 @@ def run(campaign, *, save_contacts=True):
                 deadline_hit=True
             except Exception:
                 diagnostics.append('Contact provider unavailable; showing collected public contacts.')
+        public_people=web_people.get(host(company['website']), [])
+        if public_people:
+            record['research_contacts']=(record.get('research_contacts') or [])+public_people
         lead=OutreachLead.query.filter_by(company=company['company'],source_url=company['website']).filter(scope(OutreachLead,'lead',OWNER)).first() if save_contacts else None
         if lead and (lead.sent_at or lead.gmail_message_id or lead.status!='needs_evidence'):
             # Do not change active, stopped, or previously prepared conversations.
-            shown=view(lead) if snapshot(lead) else view(OutreachLead(company=company['company'],source_url=company['website'],location=location),record)
+            existing_snapshot=snapshot(lead)
+            if existing_snapshot and public_people:
+                existing_snapshot={**existing_snapshot,'research_contacts':
+                    (existing_snapshot.get('research_contacts') or [])+public_people}
+            shown=view(lead,existing_snapshot) if existing_snapshot else view(OutreachLead(company=company['company'],source_url=company['website'],location=location),record)
             views.append(shown)
             if deadline_hit:break
             continue
