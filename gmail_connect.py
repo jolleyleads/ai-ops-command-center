@@ -204,6 +204,8 @@ def connect_gmail():
 @app.route("/oauth/google/callback", methods=["GET"])
 def gmail_oauth_callback():
     if customer_google.tenant_mode():
+        if customer_google.pilot_callback():
+            return customer_google.finish()
         return customer_google.protected("Use your private Google setup link.", 400)
     if request.args.get("state", "").startswith("amg1."):
         lookup = app.extensions.get("automake_customer_google_route", lambda _: None)

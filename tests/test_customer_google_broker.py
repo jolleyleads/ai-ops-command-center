@@ -103,3 +103,25 @@ def test_controller_routes_only_verified_tenant_and_never_exchanges_code(monkeyp
     assert response.status_code == 303 and response.location.startswith(customer_origin(T1))
     assert response.headers["Cache-Control"] == "no-store"
     post.assert_not_called()
+
+
+def test_pilot_uses_exact_render_host_and_does_not_route_to_live_broker(monkeypatch):
+    from commercial_app import app
+    origin = "https://automake-isolation-pilot-123a.onrender.com"
+    for key, value in {
+        "AUTOMAKE_CUSTOMER_INSTANCE":"true", "AUTOMAKE_CUSTOMER_ID":T1,
+        "AUTOMAKE_CUSTOMER_EMAIL":"pilot@example.com", "AUTOMAKE_PILOT_LOCAL_CALLBACK":"true",
+        "RENDER_EXTERNAL_URL":origin, "AUTOMAKE_GOOGLE_TENANT_KEY":tenant_key(MASTER,T1),
+        "GOOGLE_CLIENT_ID":"pilot-client", "GOOGLE_CLIENT_SECRET":"pilot-only-secret",
+        "AUTOMAKE_GOOGLE_BROKER_CALLBACK":"https://automakeai.live/oauth/google/callback",
+    }.items():
+        monkeypatch.setenv(key,value)
+    monkeypatch.setattr(app,"secret_key","fixture-pilot-key")
+    c=app.test_client()
+    result=c.get("/auth/google",base_url=origin)
+    assert result.status_code==303
+    params=parse_qs(urlsplit(result.location).query)
+    assert params["redirect_uri"]==[origin+"/oauth/google/callback"]
+    assert c.get("/auth/google",base_url="https://automakeai.live").status_code==400
+    bad = c.get("/oauth/google/callback", base_url=origin, query_string={"state":params["state"][0],"error":"access_denied"})
+    assert bad.status_code==400 and b"cancelled" in bad.data

@@ -24,10 +24,32 @@ def tenant_mode():
     return os.getenv("AUTOMAKE_CUSTOMER_INSTANCE") == "true"
 
 
+def pilot_origin():
+    # A distinct pilot can authorize directly without changing the live broker.
+    # Render assigns the actual origin; never take it from the request.
+    if not tenant_mode() or os.getenv("AUTOMAKE_PILOT_LOCAL_CALLBACK") != "true":
+        return None
+    origin = os.getenv("RENDER_EXTERNAL_URL", "")
+    return origin if re.fullmatch(r"https://automake-isolation-pilot-[a-z0-9]+\.onrender\.com", origin) else None
+
+
+def route_origin(tenant):
+    return pilot_origin() or customer_origin(tenant)
+
+
+def pilot_callback():
+    origin = pilot_origin()
+    conf = settings()
+    return bool(origin and conf and conf[2] == origin + "/oauth/google/callback")
+
+
 def settings():
     tenant = os.getenv("AUTOMAKE_CUSTOMER_ID", "")
     key = os.getenv("AUTOMAKE_GOOGLE_TENANT_KEY", "")
     callback = os.getenv("AUTOMAKE_GOOGLE_BROKER_CALLBACK", "")
+    origin = pilot_origin()
+    if origin:
+        callback = origin + "/oauth/google/callback"
     email = os.getenv("AUTOMAKE_CUSTOMER_EMAIL", "").strip().casefold()
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
@@ -59,7 +81,7 @@ def start(phase):
     if not conf or phase not in {"identity", "consent"}:
         return protected("Google setup is unavailable.", 503)
     tenant, key, callback, email, client_id, _ = conf
-    if request.host_url.rstrip("/") != customer_origin(tenant):
+    if request.host_url.rstrip("/") != route_origin(tenant):
         return protected("Start from your private AutoMake link.", 400)
     if phase == "consent" and (not google_session_authorized()
             or session.get("google_identity", {}).get("email") != email):
@@ -87,7 +109,7 @@ def finish():
     if not conf:
         return protected("Google setup is unavailable.", 503)
     tenant, key, callback, email, client_id, secret = conf
-    if request.host_url.rstrip("/") != customer_origin(tenant):
+    if request.host_url.rstrip("/") != route_origin(tenant):
         return protected("Google setup must finish in your private workspace.", 400)
     pending = session.pop("tenant_google_pending", None)
     state = request.args.get("state", "")
@@ -157,7 +179,7 @@ def readiness():
     if not conf or not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge):
         return protected({"ok":False}, 404)
     tenant, key, *_ = conf
-    if request.host_url.rstrip("/") != customer_origin(tenant) or db.engine.dialect.name != "postgresql":
+    if request.host_url.rstrip("/") != route_origin(tenant) or db.engine.dialect.name != "postgresql":
         return protected({"ok":False}, 404)
     expected_db = "automake_" + tenant
     try:
