@@ -1,0 +1,20 @@
+# Invoice-to-workspace control plane
+
+This is a gated first stage, not a live checkout or a Render provisioning worker. The public invoice page cannot mark itself paid, access a workspace, or create hosting. No provider credentials, account data, example bank details, or customer secrets belong in the repository.
+
+## Implemented
+
+- The server registers an activation invoice for USD 499.99; the separately advertised monthly price remains USD 99.99. A customer's browser cannot set either price or report a valid payment.
+- Enable the public registration path only on the canonical billing origin. The customer receives an opaque reference; access to invoice status also requires a separate token.
+- A trusted finance operation may verify an exact, actually settled payment already confirmed by the owner or by an authenticated payment-provider integration. An exact retry returns the same job. The same reference cannot activate multiple invoices.
+- Each verified invoice yields one queued plan with distinct names for a fresh Render Postgres instance, web service, and inbound/follow-up jobs. All of this is a database operation, not a paid Render API action.
+- Leave AUTOMAKE_INVOICE_QUEUE_ENABLED unset for the existing email-only invoice page. The finance API additionally requires a dedicated random token of at least 32 characters; it is not a public proof of payment or a bank connector.
+
+## Before turning on provisioning
+
+1. Decide what constitutes settled ACH: owner records confirmed bank deposits, or a specific payment provider supplies authenticated settlement events that are matched to the generated reference, USD, and exact amount. A buyer's success redirect, screenshot or uploaded receipt is insufficient. The enqueue code does not process recurring renewals.
+2. Implement and dry-run a worker with Render workspace-scoped access. Reserve and reconcile unique resource names before retrying an uncertain provider result. Save only resource IDs, stage, and safe failure codes in the controller; never save or log Render/database/OAuth secrets in invoices. Reconcile partial setups rather than creating duplicate paid services. Use a runtime budget/allowlist before enabling real resource creation.
+3. Provision a fresh Render Postgres database in the same region as the client's new instance. Give the app and that client's own scheduled jobs only that database's internal URL and fresh service secrets. Do not clone production data, environment groups, account grants, or operator tokens.
+4. Before any customer sees the connect page: restrict Google consent initiation and callback to the authorized customer login and browser session, verify that the connected mailbox matches the permitted customer, register a supported OAuth callback, and test two distinct clients. A copy of the current shared Google connection cannot safely be used as a multi-client connection. Configure the customer's sender identity and prevent the owner instance's address from appearing in the client's personalized sender signature.
+5. Verify readiness, send controls, Google connect permissions, and that each client can only see their own data and calendar. Enable any automated outreach separately only after setup and the existing user authorization checks.
+6. Only expose a workspace link when ready. Add a notification only with the authorized destination and verified successful setup. Keep billing approval, connection approval and outreach approval independent.
