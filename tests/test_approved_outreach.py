@@ -123,3 +123,39 @@ def test_explicit_send_refreshes_legacy_unsent_copy_only(monkeypatch, saved_hist
                 assert copy.WEBSITE in row.body and '757 840 9648' in row.body
         finally:
             oa.db.session.remove(); oa.db.drop_all()
+
+
+def test_verified_service_leads_and_is_shared_by_preview_and_send(monkeypatch):
+    x = lead()
+    x.company, x.contact_name = "Air Cooled Solutions", "Billy Weinreich"
+    row = {"url": x.source_url + "services", "directly_fetched": True, "http_status": 200,
+           "page_text": "We install and service geothermal heat pump systems that use stable ground temperatures."}
+    x.evidence_json = json.dumps([row])
+    preview = copy.approved_initial(x, [row])
+    monkeypatch.setattr(oa, "run_ai", lambda **_: {"ok": False})
+    send = oa._draft_email(x)
+    assert send['body'] == preview['body'] and send['subject'] == preview['subject']
+    assert send['body'].startswith("Hey Billy,\n\nI saw on your site that you handle geothermal systems.")
+    assert "follow up on geothermal estimates and book appointments" in send['body']
+    assert copy.SIGNATURE in send['body'] and "reply unsubscribe" in send['body']
+    assert len(send['body'].split()) <= 95
+    assert copy.matches_initial_email(x, [row], send['subject'], send['body'])
+    assert not copy.matches_initial_email(x, [], send['subject'], send['body'])
+
+
+@pytest.mark.parametrize("changes", [
+    {"url": "https://not-acme.example/services"},
+    {"directly_fetched": False},
+    {"http_status": 302},
+    {"page_text": "We don't install geothermal systems."},
+    {"page_text": "A competitor offers geothermal installation."},
+    {"page_text": "We offer geothermal services. We no longer offer geothermal services."},
+])
+def test_service_is_not_claimed_without_current_positive_owned_evidence(changes):
+    x = lead()
+    row = {"url": x.source_url, "directly_fetched": True, "http_status": 200,
+           "page_text": "We install geothermal systems."}
+    row.update(changes)
+    draft = copy.approved_initial(x, [row])
+    assert not draft['compliment_source_backed'] and 'geothermal' not in draft['body']
+    assert draft['body'].startswith('Hey Jane,\n\nWhat happens')

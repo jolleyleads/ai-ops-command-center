@@ -21,6 +21,43 @@ def primary_copy_sources(lead, evidence):
             and owned_host(row.get('url', ''), lead.source_url or '')]
 
 
+# A narrower verified service makes the email more useful than a generic
+# industry opener. Rules produce our wording; site text never supplies it.
+_SERVICES = (
+    (r"geothermal(?: heat pump)?(?: systems?| installation| services?)?", "geothermal systems", "geothermal estimates"),
+    (r"(?:ev|electric vehicle) charg(?:ers?|ing stations?)(?: installation| installs?)?", "EV chargers", "EV charger estimates"),
+    (r"(?:electrical |service )?panel upgrades?", "panel upgrades", "panel-upgrade estimates"),
+    (r"(?:ductless )?mini[ -]splits?", "ductless mini-splits", "mini-split estimates"),
+    (r"commercial refrigeration", "commercial refrigeration", "commercial refrigeration quotes"),
+    (r"heat pumps?", "heat pumps", "heat pump estimates"),
+    (r"duct cleaning", "duct cleaning", "duct-cleaning estimates"),
+    (r"(?:roof replacements?|roof repairs?)", "roofing", "roofing estimates"),
+    (r"drain cleaning", "drain cleaning", "drain-cleaning quotes"),
+    (r"(?:hvac |heating and cooling )?(?:maintenance (?:plans|agreements)|service agreements)", "maintenance plans", "maintenance-plan quotes"),
+)
+_SERVICE_VERB = (r"\b(?:we\s+(?:also\s+)?|our team\s+(?:also\s+)?|"
+                 r"our (?:technicians|contractors)\s+)"
+                 r"(?:install(?: and service)?|service|offer|provide|handle|specialize in)\s+"
+                 r"(?:(?:residential|commercial|high[ -]efficiency|new|professional)\s+){0,3}")
+_NEGATION = re.compile(r"\b(?:not|never|no longer|discontinued|do not|don['’]t|"
+                       r"aren['’]t|cannot|can['’]t|no)\b", re.I)
+
+
+def researched_service(sources):
+    texts = [' '.join(str(row.get('page_text') or row.get('text') or '').split())[:30000]
+             for row in sources[:12]]
+    for pattern, service, estimates in _SERVICES:
+        positive = re.compile(_SERVICE_VERB + r"(?:" + pattern + r")\b", re.I)
+        contradictory = re.compile(
+            r"\b(?:no longer|do not|don['’]t|cannot|can['’]t|not offering|not available)"
+            r"[^.!?;]{0,85}\b(?:" + pattern + r")\b", re.I)
+        if any(contradictory.search(text) for text in texts):
+            continue
+        if any(positive.search(text) for text in texts):
+            return service, estimates
+    return '', ''
+
+
 def initial_email(lead, evidence, quote=''):
     company = plain(lead.company) or 'your business'
     recipient = plain(lead.contact_name).split(' ')[0] if lead.contact_name else f'{company} team'
@@ -30,12 +67,17 @@ def initial_email(lead, evidence, quote=''):
     supported = 12 <= len(quote) <= 180 and not re.search(r'https?://|@|[“”\r\n]', quote)
     supported = supported and any(quote in ' '.join(str(row.get('page_text') or row.get('text') or '').split())
                                   for row in sources)
-    research = f'I saw this on your website: “{quote}”.' if supported else ''
+    service, estimates = researched_service(sources)
+    if _NEGATION.search(quote):
+        supported = False
+    research = (f'I saw on your site that you handle {service}.' if service else
+                f'I saw this on your website: “{quote}”.' if supported else '')
     if getattr(lead, 'verification', '') == 'USER_PROVIDED':
         company = 'your business'
         recipient = plain(lead.contact_name).split(' ')[0] if lead.contact_name else 'there'
         research = ''
         supported = False
+        estimates = ''
     context = f'{company} {quote if supported else ""}'.lower()
     if re.search(r'\bhvac\b|heating|cooling|air conditioning', context):
         question = 'What happens when a customer calls while your crew is on a service job?'
@@ -52,18 +94,22 @@ def initial_email(lead, evidence, quote=''):
     variant = hashlib.sha256(assignment.casefold().encode()).digest()[0] % 2
     topic = 'missed inquiries?' if variant == 0 else 'open estimates?'
     subject = f'{recipient}, {topic}' if lead.contact_name else topic.capitalize()
-    paragraphs = [f'Hey {recipient},', question]
+    paragraphs = [f'Hey {recipient},']
     if research:
         paragraphs.append(research)
+        work = estimates or 'new inquiries and open estimates'
+        paragraphs.append(f'I put together an idea to follow up on {work} and book appointments. I’d handle the setup and follow-ups, so it doesn’t add another task to your day.')
+    else:
+        paragraphs.extend([question,
+            'I can set up and run your inquiry and estimate follow-ups, and book appointments, so it doesn’t add another task to your day.'])
     paragraphs.extend([
-        'I help businesses follow up on missed inquiries and open estimates, and book appointments automatically.',
-        'Would you like to see a quick example for your business?',
+        'Would you like to see a quick example?',
         SIGNATURE,
         'If this is not relevant, reply unsubscribe and I will stop reaching out.',
     ])
     body = '\n\n'.join(paragraphs)
     return {'subject': subject, 'body': body,
-            'template': f'reply_first_v3_{variant}', 'compliment_source_backed': bool(supported)}
+            'template': f'reply_first_v4_{variant}', 'compliment_source_backed': bool(research)}
 
 
 def followup_email(lead, number):
