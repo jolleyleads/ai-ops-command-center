@@ -18,3 +18,9 @@ This is a gated first stage, not a live checkout or a Render provisioning worker
 4. Before any customer sees the connect page: restrict Google consent initiation and callback to the authorized customer login and browser session, verify that the connected mailbox matches the permitted customer, register a supported OAuth callback, and test two distinct clients. A copy of the current shared Google connection cannot safely be used as a multi-client connection. Configure the customer's sender identity and prevent the owner instance's address from appearing in the client's personalized sender signature.
 5. Verify readiness, send controls, Google connect permissions, and that each client can only see their own data and calendar. Enable any automated outreach separately only after setup and the existing user authorization checks.
 6. Only expose a workspace link when ready. Add a notification only with the authorized destination and verified successful setup. Keep billing approval, connection approval and outreach approval independent.
+
+## Manual Chime confirmation pilot
+
+On the canonical site, an owner-signed-in browser can open `/operator/billing` once invoice registration is enabled. It lists the last 100 invoice requests. Enter the actual cleared USD amount in cents and the unique Chime transaction reference, then check the settlement confirmation and choose **Mark Paid**. The form is restricted to an owner browser session and protected by same-origin and CSRF checks. Only the reference hash is persisted, and confirming the same payment again does not create a second queue entry.
+
+The customer may still need to send the created invoice reference to request payment instructions. Do not market this stage as automatic onboarding: a queued record does not provision hosting, start outreach, collect recurring fees, or provide a Google connection link.

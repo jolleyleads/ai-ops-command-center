@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoMake AI Billing</title>
+<style>
+body{color:#e9f8ee;background:#101813;font:16px system-ui,sans-serif;margin:0}main{max-width:760px;padding:24px;margin:auto}article{background:#19281f;border:1px solid #395848;border-radius:12px;padding:18px;margin:14px 0;overflow-wrap:anywhere}label{display:block;margin:12px 0}input:not([type=checkbox]){display:block;width:100%;max-width:340px;box-sizing:border-box;padding:8px;font:inherit}button{background:#adf0bc;border:0;border-radius:8px;font:inherit;font-weight:bold;padding:10px 16px}a{color:#adf0bc}
+</style>
+</head>
+<body><main><a href="/chat-operator">Back to AutoMake</a><h1>Customer invoices</h1>
+<p>Mark an invoice paid only after the $499.99 ACH deposit has cleared. This records payment and queues setup; hosting and workspace access are confirmed separately.</p>
+{% if error %}<p role="alert">{% if error == 'payment_not_verified' %}Confirm the cleared amount and enter a valid ACH reference.{% elif error == 'payment_reference_already_used' %}That reference has already been used.{% else %}This invoice could not be updated.{% endif %} <a href="/operator/billing">Back to invoices</a></p>{% endif %}
+{% for invoice, job in rows %}
+<article><h2>{{ invoice.company }}</h2><p>{{ invoice.customer_email }} · {{ invoice.id }}</p>
+{% if job %}<p>Payment confirmed · {{ job.state|replace('_',' ') }}</p>
+{% else %}
+<form method="post" action="{{ url_for('customer_invoice_mark_paid',invoice_id=invoice.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label>ACH reference <input type="text" name="settled_transaction_ref" minlength="6" maxlength="128" required autocomplete="off"></label>
+<label>Amount received in cents (49999 = $499.99) <input type="text" name="amount_cents" inputmode="numeric" pattern="[0-9]{1,9}" required></label>
+<label><input type="checkbox" name="settled" value="yes" required> I verified the payment cleared in Chime.</label>
+<button type="submit">Mark Paid</button>
+</form>{% endif %}</article>
+{% else %}{% if not error %}<p>No invoices yet.</p>{% endif %}{% endfor %}
+</main></body></html>

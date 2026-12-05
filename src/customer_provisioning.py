@@ -11,14 +11,14 @@ import secrets
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from flask import jsonify, request
+from flask import jsonify, request, render_template, redirect
 from sqlalchemy.exc import IntegrityError
 
 ACTIVATION_CENTS = 49_999
 MONTHLY_CENTS = 9_999
 
 
-def register_invoice_provisioning(app, db):
+def register_invoice_provisioning(app, db, *, owner_session=None, csrf_token=None, csrf_ok=None):
     class Invoice(db.Model):
         __tablename__ = "automake_customer_invoice"
         id = db.Column(db.String(32), primary_key=True)
@@ -54,12 +54,47 @@ def register_invoice_provisioning(app, db):
         auth = request.headers.get("Authorization", "")
         return len(key) >= 32 and hmac.compare_digest(auth.encode(), ("Bearer " + key).encode())
 
+    def canonical_origin():
+        parsed = urlsplit(os.getenv("AUTOMAKE_INVOICE_ORIGIN", "https://automakeai.live"))
+        return f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme == "https" and parsed.netloc else None
+
+    def owner_authorized():
+        return owner_session is not None and owner_session()
+
+    @app.get("/operator/billing")
+    def customer_invoice_admin():
+        if not enabled() or not owner_authorized():
+            return response({"ok": False}, 404)
+        rows = (db.session.query(Invoice, Provisioning)
+                .outerjoin(Provisioning, Provisioning.invoice_id == Invoice.id)
+                .order_by(Invoice.created_at.desc()).limit(100).all())
+        return render_template("customer_invoice_admin.html", rows=rows, csrf=csrf_token())
+
+    @app.post("/operator/billing/<invoice_id>/mark-paid")
+    def customer_invoice_mark_paid(invoice_id):
+        if not enabled() or not owner_authorized():
+            return response({"ok": False}, 404)
+        if (not csrf_ok() or not canonical_origin()
+                or request.headers.get("Origin") != canonical_origin()
+                or not request.content_length or request.content_length > 4096):
+            return response({"ok": False}, 403)
+        cents = request.form.get("amount_cents", "")
+        result, status = record_payment(invoice_id, {
+            "settled": request.form.get("settled") == "yes",
+            "settled_transaction_ref": request.form.get("settled_transaction_ref", ""),
+            "amount_cents": int(cents) if re.fullmatch(r"[0-9]{1,9}", cents) else None,
+            "currency": "USD",
+        })
+        if status != 202:
+            return render_template("customer_invoice_admin.html", rows=[], csrf=csrf_token(),
+                                   error=result.get("error", "invoice_not_found")), status
+        return redirect("/operator/billing", 303)
+
     @app.post("/api/customer-invoices")
     def create_customer_invoice():
         if not enabled():
             return response({"ok": False, "error": "invoice_registration_unavailable"}, 404)
-        origin = urlsplit(os.getenv("AUTOMAKE_INVOICE_ORIGIN", "https://automakeai.live"))
-        if origin.scheme != "https" or not origin.netloc or request.headers.get("Origin") != f"{origin.scheme}://{origin.netloc}":
+        if not canonical_origin() or request.headers.get("Origin") != canonical_origin():
             return response({"ok": False}, 403)
         if request.content_length is None or request.content_length > 4096:
             return response({"ok": False}, 400)
@@ -97,21 +132,25 @@ def register_invoice_provisioning(app, db):
             return response({"ok": False}, 404)
         if request.content_length is None or request.content_length > 4096:
             return response({"ok": False}, 400)
-        inv = db.session.get(Invoice, invoice_id)
-        if not inv:
-            return response({"ok": False}, 404)
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return response({"ok": False}, 400)
+        result, status = record_payment(invoice_id, data)
+        return response(result, status)
+
+    def record_payment(invoice_id, data):
+        inv = db.session.get(Invoice, invoice_id)
+        if not inv:
+            return {"ok": False}, 404
         ref = str(data.get("settled_transaction_ref", "")).strip().casefold()
         if (data.get("settled") is not True or type(data.get("amount_cents")) is not int
                 or data["amount_cents"] != inv.amount_cents or data.get("currency") != inv.currency
                 or not re.fullmatch(r"[a-z0-9][a-z0-9._:/-]{5,127}", ref)):
-            return response({"ok": False, "error": "payment_not_verified"}, 422)
+            return {"ok": False, "error": "payment_not_verified"}, 422
         ref_hash = hashed(ref)
         job = db.session.get(Provisioning, inv.id)
         if job and not hmac.compare_digest(job.payment_ref_hash, ref_hash):
-            return response({"ok": False, "error": "invoice_already_verified"}, 409)
+            return {"ok": False, "error": "invoice_already_verified"}, 409
         if not job:
             db.session.add(Provisioning(invoice_id=inv.id, payment_ref_hash=ref_hash,
                 verified_at=datetime.now(timezone.utc), state="queued", render_resources=render_plan(inv.id)))
@@ -121,9 +160,9 @@ def register_invoice_provisioning(app, db):
                 db.session.rollback()
                 job = db.session.get(Provisioning, inv.id)
                 if not job or not hmac.compare_digest(job.payment_ref_hash, ref_hash):
-                    return response({"ok": False, "error": "payment_reference_already_used"}, 409)
-        return response({"ok": True, "invoice_id": inv.id,
-                         "state": job.state if job else "queued"}, 202)
+                    return {"ok": False, "error": "payment_reference_already_used"}, 409
+        return {"ok": True, "invoice_id": inv.id,
+                "state": job.state if job else "queued"}, 202
 
     return Invoice, Provisioning
 

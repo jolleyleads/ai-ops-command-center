@@ -1,5 +1,5 @@
 import pytest
-from flask import Flask
+from flask import Flask, request
 from flask_sqlalchemy import SQLAlchemy
 from src.customer_provisioning import register_invoice_provisioning
 
@@ -13,10 +13,12 @@ PAYMENT = {"settled": True, "settled_transaction_ref": "settled-ach-001",
 def env(monkeypatch):
     monkeypatch.setenv("AUTOMAKE_INVOICE_QUEUE_ENABLED", "true")
     monkeypatch.setenv("AUTOMAKE_FINANCE_CONFIRMATION_TOKEN", KEY)
-    app = Flask(__name__)
+    app = Flask(__name__, template_folder="../templates")
     app.config.update(TESTING=True, SQLALCHEMY_DATABASE_URI="sqlite://")
     db = SQLAlchemy(app)
-    invoice, job = register_invoice_provisioning(app, db)
+    invoice, job = register_invoice_provisioning(app, db,
+        owner_session=lambda: request.headers.get("X-Test-Owner") == "yes",
+        csrf_token=lambda: "test-csrf", csrf_ok=lambda: request.form.get("csrf_token") == "test-csrf")
     with app.app_context():
         db.create_all()
         yield app.test_client(), db, invoice, job
@@ -75,3 +77,24 @@ def test_status_is_private_and_render_plans_do_not_share_resources(env):
     assert c.get(status, headers={"X-Invoice-Status-Token": b["status_token"]}).status_code == 404
     out = c.get(status, headers={"X-Invoice-Status-Token": a["status_token"]})
     assert out.json == {"ok": True, "state": "queued"}
+
+def test_owner_mark_paid_screen_requires_session_origin_csrf_and_settlement(env):
+    c, _, _, jobs = env
+    r = make_invoice(c)
+    path = "/operator/billing/" + r["invoice_id"] + "/mark-paid"
+    owner = {**ORIGIN, "X-Test-Owner": "yes"}
+    form = {"settled_transaction_ref":"bank-ach-123", "settled":"yes",
+            "amount_cents":"49999", "csrf_token":"test-csrf"}
+    assert c.get("/operator/billing").status_code == 404
+    page = c.get("/operator/billing", headers=owner)
+    assert page.status_code == 200 and b"Mark Paid" in page.data
+    assert b"owner@example.com" in page.data
+    assert c.post(path, headers=ORIGIN, data=form).status_code == 404
+    assert c.post(path, headers={**owner,"Origin":"https://other.test"}, data=form).status_code == 403
+    assert c.post(path, headers=owner, data={**form,"csrf_token":"wrong"}).status_code == 403
+    assert c.post(path, headers=owner, data={**form,"settled":""}).status_code == 422
+    assert jobs.query.count() == 0
+    assert c.post(path, headers=owner, data=form).status_code == 303
+    assert c.post(path, headers=owner, data=form).status_code == 303
+    assert jobs.query.count() == 1
+    assert b"Payment confirmed" in c.get("/operator/billing", headers=owner).data

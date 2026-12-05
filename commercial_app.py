@@ -71,7 +71,11 @@ import omniscope_integration  # noqa: F401
 # The invoice API is dormant until the payment/provisioning control plane is configured.
 from app import db
 from src.customer_provisioning import register_invoice_provisioning
-register_invoice_provisioning(app, db)
+from outreach_automation import _operator_session_authorized, _csrf_token, _csrf_ok
+from workspace_security import current_workspace, OWNER
+register_invoice_provisioning(app, db,
+    owner_session=lambda: _operator_session_authorized() and current_workspace() == OWNER,
+    csrf_token=_csrf_token, csrf_ok=_csrf_ok)
 with app.app_context():
     db.create_all()
 
