@@ -30,6 +30,9 @@ def check_availability(req:Dict[str,Any])->Dict[str,Any]:
         return {"ok":False,"available":False,"error":str(exc)[:500]}
 
 def create_event(req:Dict[str,Any],*,summary:str,description:str="",idempotency_key:str="")->Dict[str,Any]:
+    from app import customer_outreach_paused
+    if customer_outreach_paused():
+        return {"ok": False, "error": "Calendar changes are turned off in this workspace."}
     calendar_id=os.environ.get("GOOGLE_CALENDAR_ID","primary").strip() or "primary"
     body={
         "summary":str(summary or "Appointment")[:500],
@@ -67,6 +70,9 @@ def get_event(event_id:str)->Dict[str,Any]:
 
 
 def cancel_event(event_id, attendee_email):
+    from app import customer_outreach_paused
+    if customer_outreach_paused():
+        return {"ok": False, "error": "Calendar changes are turned off in this workspace."}
     existing=get_event(event_id)
     if existing.get("status")=="cancelled" or existing.get("found") is False:
         return {"ok":True,"event_id":event_id,"already_cancelled":True}

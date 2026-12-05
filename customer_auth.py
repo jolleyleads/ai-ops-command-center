@@ -17,6 +17,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.oauth2.id_token import verify_oauth2_token
 
 from app import app
+from src import customer_google_flow as customer_google
 
 LOGIN_TTL = 600
 SESSION_TTL = 30 * 24 * 60 * 60
@@ -24,6 +25,9 @@ SESSION_RENEWAL_INTERVAL = 24 * 60 * 60
 
 
 def allowed_emails():
+    if customer_google.tenant_mode():
+        config = customer_google.settings()
+        return {config[3]} if config else set()
     return {x.strip().casefold() for x in os.getenv('GOOGLE_LOGIN_ALLOWED_EMAILS', '').split(',') if x.strip()}
 
 
@@ -37,6 +41,10 @@ def callback_uri():
 
 
 def configured():
+    if customer_google.tenant_mode():
+        from outreach_automation import _session_proof
+        return bool(customer_google.settings() and app.secret_key and
+                    app.secret_key != "dev-secret-key" and _session_proof())
     uri = urlsplit(callback_uri())
     return bool(all(credentials()) and allowed_emails() and
                 uri.scheme == 'https' and uri.netloc and not uri.query and not uri.fragment and
@@ -79,6 +87,8 @@ def customer_login():
 
 @app.get('/auth/google')
 def google_login():
+    if customer_google.tenant_mode():
+        return customer_google.start("identity")
     if not configured():
         return login_page('Google sign-in is being set up. Please contact the workspace owner.', 503)
     # Start on the registered callback origin, keeping the host-only cookie on one
@@ -97,8 +107,20 @@ def google_login():
     return redirect('https://accounts.google.com/o/oauth2/v2/auth?' + urlencode(params))
 
 
+@app.get('/api/customer-instance/readiness')
+def customer_instance_readiness():
+    return customer_google.readiness()
+
+
+@app.get('/oauth/google/customer-return')
+def customer_google_return():
+    return customer_google.finish()
+
+
 @app.get('/auth/google/callback')
 def google_callback():
+    if customer_google.tenant_mode():
+        return login_page('Sign in through your private AutoMake setup link.', 400)
     pending = session.pop('google_login', None)
     if not configured() or not isinstance(pending, dict):
         return login_page('Your sign-in expired. Please try again.', 400)

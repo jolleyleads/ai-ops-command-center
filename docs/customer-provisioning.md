@@ -24,3 +24,40 @@ This is a gated first stage, not a live checkout or a Render provisioning worker
 On the canonical site, an owner-signed-in browser can open `/operator/billing` once invoice registration is enabled. It lists the last 100 invoice requests. Enter the actual cleared USD amount in cents and the unique Chime transaction reference, then check the settlement confirmation and choose **Mark Paid**. The form is restricted to an owner browser session and protected by same-origin and CSRF checks. Only the reference hash is persisted, and confirming the same payment again does not create a second queue entry.
 
 The customer may still need to send the created invoice reference to request payment instructions. Do not market this stage as automatic onboarding: a queued record does not provision hosting, start outreach, collect recurring fees, or provide a Google connection link.
+
+## Isolated Google sign-in draft
+
+The controller can reuse a single authorized Google callback; it verifies signed,
+short-lived customer routing state and redirects only to the canonical address
+of a verified provisioned service. It does not exchange a customer authorization
+code or store that customer's Google grant. The isolated app keeps its own
+session, verifies PKCE, nonce, verified invoice email, and Google subject, and
+saves the Gmail/Calendar grant to its own database. The connection never falls
+back to the owner's Google token. Each customer instance receives a distinct
+derived routing key; only the controller holds the broker master key.
+
+This code does not provision or designate any real service as ready. A provisioner
+must prove that a fresh service and database belong to the invoice, then set
+`verified_customer_web_url` and the ready state. Confirm the Google client is
+approved for the needed Gmail/Calendar permissions and that its existing
+registered callback is used. Test with separate dummy Google accounts before
+enabling onboarding. Do not clone the primary instance's database URL, operator
+or cron token, OAuth grants, provider keys, or environment groups.
+
+## Render setup worker draft
+
+`python -m scripts.provision_customer` is intended for a separate Render job with
+the control-plane Postgres connection and a workspace-scoped Render credential
+saved as `AUTOMAKE_PROVISIONER_RENDER_KEY`. It is disabled unless explicitly
+enabled and given the permitted workspace, isolated Render environment, tested
+release SHA, Google callback/key, externally approved Google client, and a
+maximum number of workspaces. It stages the database and web service one at a
+time, never retries an uncertain paid request, and releases the setup link only
+after checking the app deployment and verifying that its database has the
+expected isolated name. Uncertain creates stop for manual Render reconciliation.
+
+The rollout intentionally does not create customer outreach cron jobs or send
+customer email. New customer instances block sending and Calendar writes until
+separately enabled. Validate the worker against a dedicated test environment and
+a Google test customer before enabling the live job; no secrets or paid service
+IDs should be committed to the repository.

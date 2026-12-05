@@ -13,6 +13,8 @@ import requests
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-key")
+if os.getenv("AUTOMAKE_CUSTOMER_INSTANCE") == "true":
+    app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "sqlite:///ai_ops.db")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 if app.config["SQLALCHEMY_DATABASE_URI"].startswith(("postgresql", "postgres:")):
@@ -328,7 +330,14 @@ def gmail_access_token():
 
     return r.json()["access_token"]
 
+def customer_outreach_paused():
+    return (os.getenv("AUTOMAKE_CUSTOMER_INSTANCE") == "true"
+            and os.getenv("AUTOMAKE_CUSTOMER_OUTREACH_ENABLED") != "true")
+
+
 def send_gmail(to, subject, body, from_email=None):
+    if customer_outreach_paused():
+        raise RuntimeError("Outreach is turned off in this workspace.")
     token = gmail_access_token()
 
     from_email = from_email or os.environ.get(
@@ -368,6 +377,8 @@ def send_gmail(to, subject, body, from_email=None):
     return r.json()
 
 def send_sms(to, body, from_number=None):
+    if customer_outreach_paused():
+        raise RuntimeError("Outreach is turned off in this workspace.")
     sid = os.environ.get("TWILIO_ACCOUNT_SID")
     token = os.environ.get("TWILIO_AUTH_TOKEN")
 

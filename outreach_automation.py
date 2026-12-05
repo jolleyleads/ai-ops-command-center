@@ -992,6 +992,9 @@ def _draft_email(lead: OutreachLead, follow_up_number: int = 0) -> Dict[str, Any
     return {"ok": True, **followup_email(lead, follow_up_number), "model": "reply-first-v3", "fallback": False}
 
 def _gmail_send(to_email: str, subject: str, body: str, thread_id: str = "") -> Dict[str, Any]:
+    from app import customer_outreach_paused
+    if customer_outreach_paused():
+        return {"ok": False, "error": "Outreach is turned off in this workspace."}
     try:
         if thread_id:
             from email.message import EmailMessage
