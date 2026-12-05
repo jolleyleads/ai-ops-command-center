@@ -62,6 +62,8 @@ def campaign_outcomes(job,data=None):
             'positive_replies':0,'booked':0,'held':0,'failed':0,'pending':0,
             'business_fit_supported':0,'need_supported':0,'well_supported':0,'buyer_identified':0,'contact_ready':0,'conversations':0}
     by_source={}
+    by_subject={}
+    from src.outreach_copy import subject_variant
     for membership in memberships:
         lead=next((row for row in data['leads'] if row.id==membership.lead_id),None)
         if not lead:continue
@@ -92,18 +94,24 @@ def campaign_outcomes(job,data=None):
         if not sends:continue
         counts['sent']+=1
         source_counts['sent']+=1
+        variant=subject_variant(lead.subject)
+        variant_counts=by_subject.setdefault(variant,{'sent':0,'replies':0,'positive_replies':0,'booked':0}) if variant else None
+        if variant_counts is not None:variant_counts['sent']+=1
         first=min(s.created_at for s in sends)
         replies=[row for row in data['replies'] if row.lead_id==lead.id and row.message_id and row.created_at>=first]
         if replies:counts['replies']+=1
         import re
         nonautomatic={reply.message_id for reply in replies if not re.search(r'\b(?:out of (?:the )?office|automatic reply|auto.?reply|delivery status notification|undeliverable|mailer.daemon)\b',reply.body_text or '',re.I)}
+        if nonautomatic and variant_counts is not None:variant_counts['replies']+=1
         if any(row.lead_id==lead.id and row.message_id in nonautomatic and row.classification in {'interested','question'} for row in data['outcomes']):
             counts['conversations']+=1;source_counts['conversations']+=1
         if any(row.lead_id==lead.id and row.message_id in nonautomatic and row.classification=='interested' for row in data['outcomes']):
             counts['positive_replies']+=1
+            if variant_counts is not None:variant_counts['positive_replies']+=1
         if any(row.lead_id==lead.id and row.status=='confirmed' and row.event_id and row.created_at>=first for row in data['bookings']):
             counts['booked']+=1
             source_counts['booked']+=1
+            if variant_counts is not None:variant_counts['booked']+=1
     try:requested=int(json.loads(job.payload_json or '{}').get('target_count') or 10)
     except (ValueError,TypeError):requested=10
     return {'available':bool(memberships),'counts':counts,
@@ -111,7 +119,7 @@ def campaign_outcomes(job,data=None):
             'metric_definitions':{'replies':'Sent contacts with at least one recorded reply, including unclassified or automatic replies.',
                                   'conversations':'Sent contacts with a nonautomatic reply classified interested or question; not a customer or revenue claim.'},
             'quality_basis':'Latest persisted qualification assessment; legacy records without it are not assumed supported.',
-            'source_breakdown':by_source,'sample_note':'Small samples are tentative. No automatic volume increase.',
+            'source_breakdown':by_source,'subject_breakdown':{key:{**value,'positive_reply_rate':rate(value['positive_replies'],value['sent'])} for key,value in by_subject.items()},'sample_note':'Small samples are tentative. No automatic volume increase.',
             'rates':{'reply_rate_per_sent':rate(counts['replies'],counts['sent']),
                      'conversation_rate_per_sent':rate(counts['conversations'],counts['sent']),
                      'positive_reply_rate_per_sent':rate(counts['positive_replies'],counts['sent']),

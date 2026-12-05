@@ -76,7 +76,7 @@ def resolve_selection(ref):
 def preview_selected_workflow():
     """Read only: never creates a lead, grants sending, or calls a provider."""
     from types import SimpleNamespace
-    from src.outreach_copy import approved_initial, RESUME_PATH
+    from src.outreach_copy import approved_initial
     try:
         ref=json.loads(request.args.get('selection', '{}'))
     except (ValueError,TypeError):
@@ -96,7 +96,7 @@ def preview_selected_workflow():
     evidence=_unpack(lead.evidence_json) if lead else []
     draft=approved_initial(candidate,evidence)
     response=jsonify(ok=True,preview={**draft,'recipient':_email_for_selection(selected) or 'Contact lookup pending',
-        'attachment':RESUME_PATH.name,'note':'First email. The greeting and recipient update if contact verification finds a named decision-maker. Nothing is sent until you activate.'})
+        'attachment':'None — website link included','note':'First email. The greeting and recipient update if contact verification finds a named decision-maker. Nothing is sent until you activate.'})
     response.headers['Cache-Control']='no-store'
     return response
 

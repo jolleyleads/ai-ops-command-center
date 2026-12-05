@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import app, db, gmail_access_token, send_gmail
 from src.services import run_ai
-from src.outreach_copy import initial_email, primary_copy_sources, add_resume_attachment, RESUME_LINE, matches_initial_email
+from src.outreach_copy import initial_email, primary_copy_sources, followup_email, matches_initial_email
 from src.outreach_execution import validate_outreach_message, execute_outreach_send
 from src.followup_control import classify_inbound, followup_permission, prospect_reply_state
 from src.reply_booking_handoff import process_reply_to_booking
@@ -33,7 +33,7 @@ AUTO_SEND_MIN_SCORE = int(os.getenv("OUTREACH_AUTO_SEND_MIN_SCORE", "75"))
 REVIEW_MIN_SCORE = int(os.getenv("OUTREACH_REVIEW_MIN_SCORE", "60"))
 FIRST_FOLLOWUP_DAYS = int(os.getenv("OUTREACH_FIRST_FOLLOWUP_DAYS", "3"))
 SECOND_FOLLOWUP_DAYS = int(os.getenv("OUTREACH_SECOND_FOLLOWUP_DAYS", "4"))
-MAX_FOLLOWUPS = int(os.getenv("OUTREACH_MAX_FOLLOWUPS", "2"))
+MAX_FOLLOWUPS = min(2, int(os.getenv("OUTREACH_MAX_FOLLOWUPS", "2")))
 
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=True,
                   PERMANENT_SESSION_LIFETIME=timedelta(days=30),SESSION_REFRESH_EACH_REQUEST=True)
@@ -921,12 +921,8 @@ def _fallback_draft(lead: OutreachLead, follow_up_number: int = 0) -> Dict[str, 
     """Deterministic evidence-safe draft used only when AI drafting is unavailable/invalid."""
     company = _clean(lead.company, 300) or "your team"
     if follow_up_number:
-        subject = _clean(lead.subject, 500) or f"Following up — {company}"
-        body = (
-            f"Hi {company} team,\n\n"
-            "Following up on my earlier note. We help businesses automate lead follow-up and routine outreach workflows. "
-            "If that is relevant, would a brief conversation be useful?\n\nBest,\nMatthew"
-        )
+        copy = followup_email(lead, follow_up_number)
+        subject, body = copy['subject'], copy['body']
     else:
         try:
             evidence = json.loads(lead.evidence_json or '[]')
@@ -964,65 +960,11 @@ def _draft_email(lead: OutreachLead, follow_up_number: int = 0) -> Dict[str, Any
             return _fallback_draft(lead)
         return {'ok': True, **initial_email(lead, evidence, quote), 'model': result.get('model'), 'fallback': False}
 
-    instructions = (
-        "Write a concise B2B follow-up email. Use only facts in the supplied workflow data. "
-        "Do not invent names, needs, credentials, dates, or claims. Return strict JSON with keys subject and body."
-    )
-    prompt = (
-        f"Write follow-up #{follow_up_number} to {_clean(lead.company, 300)}. Keep the same subject when appropriate. "
-        "Reference the prior outreach naturally, be professional, and ask for a simple reply or brief call. "
-        "Do not claim they still need help unless the evidence says so."
-    )
-    workflow_data = {
-        "company": lead.company,
-        "location": lead.location,
-        "evidence": evidence,
-        "previous_subject": lead.subject,
-        "previous_body": lead.body,
-    }
-    workflow_data["recipient_name"]=lead.contact_name or ""
-    workflow_data["sender_name"]=os.getenv('OUTREACH_SENDER_NAME') or 'Matthew Jolley'
-    workflow_data["sender_company"]=os.getenv('OUTREACH_SENDER_COMPANY') or 'AutoMake AI'
-    instructions += " Use sender_name and sender_company for the closing. Never leave a blank signature or insert sender placeholders."
-    instructions += " Use only recipient_name for a personal greeting. If it is empty, address the company team. Names elsewhere in evidence may be unconfirmed or belong to another contact. Never describe a published address or DNS mail route as a confirmed deliverable mailbox."
-
-    result = run_ai(
-        prompt=f"{prompt}\n\nWORKFLOW DATA:\n{json.dumps(workflow_data, indent=2)}",
-        instructions=instructions,
-    )
-    if not result.get("ok"):
-        return _fallback_draft(lead, follow_up_number)
-
-    raw = _clean(result.get("output"), 8000)
-    try:
-        parsed = json.loads(raw)
-    except Exception:
-        start, end = raw.find("{"), raw.rfind("}")
-        if start < 0 or end <= start:
-            return _fallback_draft(lead, follow_up_number)
-        try:
-            parsed = json.loads(raw[start:end + 1])
-        except Exception:
-            return _fallback_draft(lead, follow_up_number)
-
-    subject = _clean(parsed.get("subject"), 160)
-    body = _clean(parsed.get("body"), 5000)
-    if re.search(r'(?i)(?:best regards|best|regards|sincerely|thanks|thank you)[,!.]?\s*$',body):
-        body += '\n'+workflow_data['sender_name']+'\n'+workflow_data['sender_company']
-    if not subject or not body:
-        return _fallback_draft(lead, follow_up_number)
-    enrichments=[evidence.get("enrichment") or {}] if isinstance(evidence,dict) else [e.get("enrichment") or {} for e in evidence if isinstance(e,dict)] if isinstance(evidence,list) else []
-    if not lead.contact_name:
-        for person in [p for e in enrichments for p in e.get("decision_maker_candidates") or []]:
-            name=str(person.get("name") or "")
-            first=name.split()[0] if name else ""
-            if name and (name.casefold() in body.casefold() or re.search(r"(?i)\b(?:hi|hello|dear|hey)\s+"+re.escape(first)+r"\b",body)):
-                return _fallback_draft(lead,follow_up_number)
-    return {"ok": True, "subject": subject, "body": body, "model": result.get("model"), "fallback": False}
+    return {"ok": True, **followup_email(lead, follow_up_number), "model": "reply-first-v3", "fallback": False}
 
 def _gmail_send(to_email: str, subject: str, body: str, thread_id: str = "") -> Dict[str, Any]:
     try:
-        if thread_id or RESUME_LINE in body:
+        if thread_id:
             from email.message import EmailMessage
             import base64
 
@@ -1034,7 +976,6 @@ def _gmail_send(to_email: str, subject: str, body: str, thread_id: str = "") -> 
             if from_email:
                 msg["From"] = from_email
             msg.set_content(body)
-            add_resume_attachment(msg, body)
             raw = base64.urlsafe_b64encode(msg.as_bytes()).decode().rstrip("=")
             response = requests.post(
                 "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",

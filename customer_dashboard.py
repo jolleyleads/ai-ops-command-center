@@ -67,9 +67,9 @@ def draft_preview(lead):
             or lead.status in {'archived','unsubscribed','opted_out','completed_no_reply'}
             or oa.OutreachSendAttempt.query.filter_by(lead_id=lead.id).first()):
         return None
-    from src.outreach_copy import approved_initial, RESUME_PATH
+    from src.outreach_copy import approved_initial
     preview={'recipient':lead.contact_email or '', **{k:v for k,v in approved_initial(lead,unpack(lead.evidence_json,[])).items() if k in {'subject','body'}},
-             'attachment':RESUME_PATH.name,
+             'attachment':'None — website link included',
              'note':'Sending also activates scheduled follow-ups. Replies and opt-outs control further outreach.'}
     preview['revision']=hashlib.sha256(json.dumps(preview,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     return preview

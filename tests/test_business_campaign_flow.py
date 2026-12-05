@@ -270,7 +270,7 @@ def test_generated_email_never_leaves_a_blank_signature(env,monkeypatch):
     monkeypatch.setattr(oa,'run_ai',lambda **kw:{'ok':True,'output':json.dumps({'subject':'Automation for Acme','body':'Hello Acme team,\nWould a brief call help?\n\nBest regards,'})})
     lead=oa.OutreachLead(company='Acme',evidence_json='[]')
     draft=oa._draft_email(lead)
-    assert draft['ok'] and draft['body'].endswith('Matthew Jolley\nAutoMake AI\n757 840 9648')
+    assert draft['ok'] and 'Matt Jolley\nFounder | AutoMake AI\nhttps://automakeai.live\n757 840 9648' in draft['body']
 
 
 def prepared_activation_lead(env,monkeypatch):
@@ -343,11 +343,11 @@ def test_existing_unsent_lead_is_reassessed_for_a_different_offer(env,monkeypatc
 
 def test_explicit_activation_sends_approved_copy_once_and_schedules_followup(env,monkeypatch):
     lead,headers=prepared_activation_lead(env,monkeypatch)
-    from src.outreach_copy import matches_initial_email,add_resume_attachment,RESUME_PATH
+    from src.outreach_copy import matches_initial_email,WEBSITE
     from email.message import EmailMessage
     captured=[]
     def send(address,subject,body,thread_id=''):
-        message=EmailMessage();message.set_content(body);add_resume_attachment(message,body)
+        message=EmailMessage();message.set_content(body)
         captured.append((address,subject,body,list(message.iter_attachments())))
         return {'ok':True,'message_id':'confirmed-message','thread_id':'confirmed-thread'}
     monkeypatch.setattr(oa,'_gmail_send',send)
@@ -366,8 +366,8 @@ def test_explicit_activation_sends_approved_copy_once_and_schedules_followup(env
     assert len(captured)==1 and captured[0][0]==lead.contact_email
     assert captured[0][1:3]==(preview['subject'],preview['body'])
     assert matches_initial_email(lead,json.loads(lead.evidence_json),captured[0][1],captured[0][2])
-    assert captured[0][2].count('👋')==captured[0][2].count('🙂')==1
-    assert len(captured[0][3])==1 and captured[0][3][0].get_filename()==RESUME_PATH.name
+    assert WEBSITE in captured[0][2]
+    assert not captured[0][3]
     assert oa.OutreachBookingAttempt.query.count()==0
     second=env.post(url,json={'activate':True},headers=headers)
     assert second.status_code==200 and second.json['already_active'] is True
@@ -398,17 +398,13 @@ def test_activation_holds_missing_evidence_and_uncertain_attempts(env,monkeypatc
     assert detail['outreach']['send_status']=='unknown'
 
 
-def test_activation_preserves_suppression_and_resume_requirement(env,monkeypatch,tmp_path):
+def test_activation_preserves_suppression(env,monkeypatch):
     lead,headers=prepared_activation_lead(env,monkeypatch)
-    monkeypatch.setattr(oa,'_gmail_send',lambda *a:pytest.fail('Suppressed or attachment-less email sent'))
+    monkeypatch.setattr(oa,'_gmail_send',lambda *a:pytest.fail('Suppressed email sent'))
     url=f'/api/chat/leads/{lead.id}/activate-outreach'
-    import src.outreach_copy as copy
-    monkeypatch.setattr(copy,'RESUME_PATH',tmp_path/'missing.docx')
-    response=env.post(url,json={'activate':True},headers=headers)
-    assert response.status_code==409 and 'résumé' in response.json['error']
-    assert oa.OutreachSendAttempt.query.count()==0
     oa._suppress(lead.contact_email);oa.db.session.commit()
     assert env.post(url,json={'activate':True},headers=headers).status_code==409
+    assert oa.OutreachSendAttempt.query.count()==0
 
 
 def test_activation_reconciles_confirmed_receipt_without_replaying_send(env,monkeypatch):
@@ -461,8 +457,8 @@ def test_message_preview_is_owned_read_only_and_matches_initial_send(env,monkeyp
     response=env.get('/api/chat/workflows/preview',query_string={'selection':json.dumps(ref)},headers=headers)
     assert response.status_code==200
     preview=response.json['preview']
-    assert '👋' in preview['body'] and '🙂' in preview['body']
-    assert preview['attachment']=='Matthew_Jolley_AI_Automation_Resume.docx'
+    assert 'https://automakeai.live' in preview['body']
+    assert preview['attachment']=='None — website link included'
     assert preview['recipient']==lead.contact_email
     assert lead.body=='Old saved copy'
     assert jobs.CampaignExecutionJob.query.count()==job_count and oa.OutreachSendAttempt.query.count()==0
@@ -485,7 +481,6 @@ def test_selected_workflow_retains_observed_activity_after_completion(env,monkey
     stages=[event['stage'] for event in result['progress']['activity']]
     assert 'checking_selection_grant' in stages
     assert 'preparing_approved_message' in stages
-    assert 'checking_resume_attachment' in stages
     assert 'sending_selected_contact' in stages
     assert result['result']['workflow']['outreach']['send_status']=='sent'
 
@@ -508,7 +503,7 @@ def test_selection_prepares_missing_draft_then_sends_only_chosen_contact_once(en
     result=env.get(launch.json['poll_url'],headers=headers).json['result']
     assert result['workflow']['state']=='active',result
     assert len(captured)==1 and captured[0][0]=='alice@acme.example'
-    assert lead.body.count('👋')==lead.body.count('🙂')==1
+    assert 'https://automakeai.live' in lead.body
     assert lead.follow_up_due_at and lead.gmail_thread_id=='selected-thread'
     assert other.status=='needs_evidence' and not other.gmail_message_id
     duplicate=env.post('/api/chat/workflows/activate',json={**body,'selection':{**body['selection'],'ignored_nonce':'cannot-create-another-grant'}},headers=headers)
@@ -703,7 +698,7 @@ def test_bulk_activation_sends_ready_email_and_keeps_other_business_held(env,mon
     assert result['batch']['requested']==2 and result['batch']['sent']==1,result
     assert [x['workflow']['state'] for x in result['bulk_items']]==['held','active']
     assert len(captured)==1 and captured[0][0]==lead.contact_email
-    assert captured[0][2].count('👋')==captured[0][2].count('🙂')==1
+    assert 'https://automakeai.live' in captured[0][2]
     assert oa.OutreachSendAttempt.query.filter_by(status='sent').count()==1
     repeat=env.post('/api/chat/workflows/activate-bulk',json={**body,'selections':list(reversed(refs))},headers=headers)
     assert repeat.status_code==202 and repeat.json['job_id']==first.json['job_id']
@@ -789,9 +784,7 @@ def test_one_click_manual_sends_verified_contact_without_business_qualification_
     assert result['workflow']['outreach']['send_status']=='sent',result
     assert result['outreach']['sent']==1 and result['outreach']['qualified']==0
     assert len(sent)==1 and sent[0][0]==lead.contact_email
-    assert lead.body.count('👋')==lead.body.count('🙂')==1
-    from src.outreach_copy import RESUME_LINE
-    assert RESUME_LINE in lead.body and lead.follow_up_due_at
+    assert 'https://automakeai.live' in lead.body and lead.follow_up_due_at
     assert not oa._qualification_gate(lead)['ok'] and not manual.permitted(lead,'initial')
     assert manual.permitted(lead,'followup')
     monkeypatch.setattr(oa,'_gmail_thread_reply_state',lambda *a:{'ok':True,'stop':False})

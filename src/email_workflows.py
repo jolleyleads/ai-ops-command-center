@@ -243,10 +243,10 @@ def preview_email_workflow(contact_id):
     row = db.session.get(EmailWorkflowContact, contact_id)
     if not row or row.workspace_id != OWNER:
         return jsonify(ok=False, error='Email contact not found.'), 404
-    from src.outreach_copy import approved_initial, RESUME_PATH
+    from src.outreach_copy import approved_initial
     lead = db.session.get(oa.OutreachLead, row.lead_id)
     return jsonify(ok=True, preview={'recipient': row.email, **approved_initial(lead, oa._server_qualification_inputs(lead)[2]),
-                                    'attachment': RESUME_PATH.name})
+                                    'attachment': 'None — website link included'})
 
 
 @app.post('/api/chat/email-workflows/activate')
@@ -285,8 +285,7 @@ def activate_email_workflows():
 def run_email_workflows(data, job_id):
     import gmail_reconciliation  # noqa: F401 - isolated workers need command-bound send receipts too
     from src.execution_deadline import checkpoint
-    from src.outreach_copy import approved_initial, add_resume_attachment, RESUME_LINE
-    from email.message import EmailMessage
+    from src.outreach_copy import approved_initial
     from v1_orchestration import discovery_lock
     if data.get('_provided_email_policy') != POLICY or data.get('_selected_workspace') != OWNER:
         return None, 'authorization', 'EMAIL_WORKFLOW_AUTHORIZATION_REQUIRED'
@@ -312,7 +311,6 @@ def run_email_workflows(data, job_id):
                         result['status'] = 'active' if prior.status == 'sent' and prior.message_id and prior.thread_id else 'review'
                         result['reason'] = 'A workflow has already sent to this address.' if result['status'] == 'active' else 'An earlier send attempt requires review before another email can be sent.'
                     else:
-                        add_resume_attachment(EmailMessage(), RESUME_LINE)
                         oa.gmail_access_token()
                         draft = approved_initial(lead, oa._server_qualification_inputs(lead)[2])
                         lead.subject, lead.body = draft['subject'], draft['body']; db.session.commit()

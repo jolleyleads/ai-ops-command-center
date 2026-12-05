@@ -30,22 +30,21 @@ def test_selected_quote_must_be_exactly_supported_on_primary_company_page():
 def test_template_is_stable_personal_and_does_not_invent_private_response_metrics(monkeypatch):
     monkeypatch.setattr(oa,'run_ai',lambda **kw:{'ok':True,'output':json.dumps({'compliment_quote':''})})
     draft=oa._draft_email(lead())
-    assert draft['body'].startswith('Hey Jane 👋')
-    assert 'without you lifting a finger' in draft['body']
-    assert 'two quick questions' in draft['body']
+    assert draft['body'].startswith('Hey Jane,\n\nWhat happens')
+    assert 'Would you like to see a quick example' in draft['body']
+    assert 'reply unsubscribe' in draft['body']
     assert 'lower than average' not in draft['body']
     assert 'I’ve noticed your competition' not in draft['body']
-    assert draft['body'].endswith('Matthew Jolley\nAutoMake AI\n757 840 9648')
-    assert draft['body'].count('👋')==draft['body'].count('🙂')==1
-    assert not any(dash in draft['body'] for dash in ['-', '—', '–'])
+    assert copy.WEBSITE in draft['body']
     monkeypatch.setattr(oa,'run_ai',lambda **kw:{'ok':False})
     assert oa._draft_email(lead())['body']==draft['body']
 
 
 @pytest.mark.parametrize('identified',[True,False])
-def test_actual_gmail_transport_contains_pinned_resume_and_message_identity(monkeypatch,identified):
+def test_actual_gmail_transport_contains_website_and_no_attachment(monkeypatch,identified):
     bodies=[]
     monkeypatch.setattr(oa,'gmail_access_token',lambda:'test')
+    monkeypatch.setattr('app.gmail_access_token',lambda:'test')
     monkeypatch.setattr(gmail,'gmail_access_token',lambda:'test')
     monkeypatch.setattr(gmail.requests,'post',lambda url,**kw:bodies.append(kw['json']) or SimpleNamespace(ok=True,json=lambda:{'id':'sent-id','threadId':'thread-id'}))
     draft=copy.initial_email(lead(),[])
@@ -58,26 +57,30 @@ def test_actual_gmail_transport_contains_pinned_resume_and_message_identity(monk
     assert message['To']=='jane@acme.example'
     assert message.get_body(preferencelist=('plain',)).get_content().strip()==draft['body']
     attachment=list(message.iter_attachments())
-    assert len(attachment)==1
-    assert attachment[0].get_filename()=='Matthew_Jolley_AI_Automation_Resume.docx'
-    assert hashlib.sha256(attachment[0].get_payload(decode=True)).hexdigest()==copy.RESUME_SHA256
+    assert not attachment
+    assert copy.WEBSITE in message.get_body(preferencelist=('plain',)).get_content()
     if identified:
         assert message['Message-ID']==gmail._message_identity('a'*64)
         assert message['X-AI-Ops-Command-ID']=='a'*64
 
 
-def test_missing_resume_prevents_provider_send_and_followups_do_not_attach(monkeypatch,tmp_path):
-    monkeypatch.setattr(copy,'RESUME_PATH',tmp_path/'missing.docx')
-    monkeypatch.setattr(gmail,'gmail_access_token',lambda:'test')
-    calls=[]
-    monkeypatch.setattr(gmail.requests,'post',lambda *a,**k:calls.append(k))
-    draft=copy.initial_email(lead(),[])
-    assert not gmail._gmail_send_identified('jane@acme.example',draft['subject'],draft['body'],command_key='b'*64)['ok']
-    assert not calls
-    from email.message import EmailMessage
-    message=EmailMessage();message.set_content('Following up on my earlier message.')
-    copy.add_resume_attachment(message,'Following up on my earlier message.')
-    assert not list(message.iter_attachments())
+def test_followups_use_distinct_offers_and_keep_website():
+    x=lead(); x.subject='Missed inquiries?'
+    first=copy.followup_email(x,1); last=copy.followup_email(x,2)
+    assert first['subject']==last['subject']==x.subject
+    assert first['body']!=last['body']
+    assert all(copy.WEBSITE in item['body'] and 'unsubscribe' in item['body'] for item in (first,last))
+
+
+def test_stable_subject_variants_and_industry_opening():
+    variants=set()
+    for i in range(20):
+        x=lead(); x.company=f'Acme HVAC {i}'
+        draft=copy.initial_email(x,[])
+        assert 'service job?' in draft['body']
+        assert draft==copy.initial_email(x,[])
+        variants.add(copy.subject_variant(draft['subject']))
+    assert variants=={'Missed inquiries','Open estimates'}
 
 
 def test_approved_template_recognition_keeps_source_compliment_and_rejects_old_copy():
@@ -117,7 +120,6 @@ def test_explicit_send_refreshes_legacy_unsent_copy_only(monkeypatch, saved_hist
                 assert captured[0]['body'] == expected['body']
                 assert captured[0]['subject'] == expected['subject']
                 assert row.body == expected['body']
-                assert row.body.count('👋') == row.body.count('🙂') == 1
-                assert copy.RESUME_LINE in row.body and '757 840 9648' in row.body
+                assert copy.WEBSITE in row.body and '757 840 9648' in row.body
         finally:
             oa.db.session.remove(); oa.db.drop_all()

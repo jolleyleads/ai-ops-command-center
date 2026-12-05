@@ -69,7 +69,7 @@ window.verifyOwnedMailbox=function(button){
 };
 window.renderWorkingActivity=function(state){
   var p=state.progress||{},events=p.activity||[],running=state.status==='running'||state.status==='queued';
-  var labels={starting:'Starting your workflow',planning:'Understanding your request',discovering_businesses:'Researching businesses',verifying_candidates:'Reviewing business sources',checking_evidence:'Checking source evidence',researching_more_sources:'Reviewing additional sources',checking_contacts:'Looking for contact details',business_results_ready:'Business results ready',verifying_research_mailbox:'Verifying the email with Hunter',hunter_contact_lookup:'Finding contacts with Hunter',hunter_contact_checked:'Hunter contact check finished',enriching_individual_contacts:'Verifying contacts and preparing messages',checking_selection_grant:'Reviewing your selected business',verifying_selected_business:'Reviewing the selected business sources',verifying_selected_email_source:'Checking the email belongs to this business',verifying_selected_mailbox:'Verifying the email address',preparing_approved_message:'Preparing your two-emoji outreach message',checking_resume_attachment:'Checking your résumé attachment',checking_selected_send_authorization:'Checking your workflow activation',checking_send_authorization:'Checking your workflow activation',sending_selected_contact:'Sending your email through Gmail',activating_email_batch:'Processing your selected businesses'};
+  var labels={starting:'Starting your workflow',planning:'Understanding your request',discovering_businesses:'Researching businesses',verifying_candidates:'Reviewing business sources',checking_evidence:'Checking source evidence',researching_more_sources:'Reviewing additional sources',checking_contacts:'Looking for contact details',business_results_ready:'Business results ready',verifying_research_mailbox:'Verifying the email with Hunter',hunter_contact_lookup:'Finding contacts with Hunter',hunter_contact_checked:'Hunter contact check finished',enriching_individual_contacts:'Verifying contacts and preparing messages',checking_selection_grant:'Reviewing your selected business',verifying_selected_business:'Reviewing the selected business sources',verifying_selected_email_source:'Checking the email belongs to this business',verifying_selected_mailbox:'Verifying the email address',preparing_approved_message:'Preparing your two-emoji outreach message',checking_selected_send_authorization:'Checking your workflow activation',checking_send_authorization:'Checking your workflow activation',sending_selected_contact:'Sending your email through Gmail',activating_email_batch:'Processing your selected businesses'};
   Object.assign(labels,{configuration:'Checking workflow setup',researching:'Researching businesses',verifying_sources:'Reviewing company sources',qualifying_contacts:'Reviewing business and contact evidence',enriching_contact:'Enriching the business contact',checking_business_need:'Reviewing business needs',business_need_available:'Business evidence review finished',fetching_contact_sources:'Opening contact sources',extracting_contacts:'Reading contact details',verifying_mailbox:'Verifying the email address',drafting:'Preparing your outreach message',sending:'Sending your email through Gmail',contact_source_setup:'Preparing contact research',contact_source_provider:'Looking up contact sources',contact_page_fetch:'Opening the company contact page',contact_page_metadata:'Checking company page details',contact_page_addresses:'Reviewing email addresses',contact_page_people:'Reviewing decision-makers'});
   Object.assign(labels,{collecting_public_contacts:'AutoHunt is collecting published contacts',public_contacts_collected:'AutoHunt contact collection finished',reviewing_company_source:'Reviewing the company website'});
   var workflow=(state.result||{}).workflow||{},outreach=workflow.outreach||{};
@@ -209,17 +209,17 @@ window.mailboxDateMessage=function(reason,codes){
 };
 window.sendMessage=function(status,state,reason){
   if(status==='Sent')return state&&state.state==='stopped'?'Your email was sent. Further emails are stopped.':'Your email was sent.';
-  if(status==='Sending…')return 'Sending your message and résumé…';
+  if(status==='Sending…')return 'Sending your message with your website link…';
   if(status==='Checking status')return 'We’re checking whether your email was sent. Please don’t send it again yet.';
   reason=String(reason||'');
-  if(!reason&&status==='Not sent'&&!((state||{}).reason_codes||[]).length)return 'Sends your message and résumé. No extra confirmation.';
+  if(!reason&&status==='Not sent'&&!((state||{}).reason_codes||[]).length)return 'Sends your message with your website link. No extra confirmation.';
   if(/reconnect google|google connection|expired.*grant/i.test(reason))return 'Connect Google in Settings to send your email.';
   var verificationMessage=window.mailboxDateMessage(reason,(state||{}).reason_codes);
   if(verificationMessage)return verificationMessage;
   if(/draft.*changed|draft.*review|reviewed.*message/i.test(reason))return 'This draft changed. Refresh and review it before sending.';
   if(/suppressed|opt.out|unsubscribed/i.test(reason))return 'This contact has opted out. No email was sent.';
   if(/mailbox|email.*verif|contact.*verif|company.*source/i.test(reason))return 'We couldn’t verify this email yet.';
-  return reason?'This email needs attention. Open Details to see why.':'Sends your message and résumé.';
+  return reason?'This email needs attention. Open Details to see why.':'Sends your message with your website link.';
 };
 window.recipientLine=function(state){
   if(!state||!state.recipient)return '';
@@ -235,7 +235,7 @@ window.outreachControl=function(id,state){
   var sendStatus=window.emailSendStatus(state,pending),sent=sendStatus==='Sent';
   var html='<div class="outreach-workflow" data-outreach-card="'+Number(id)+'"><p class="email-send-status" role="status"><b>'+esc(sendStatus)+'</b></p>'+window.recipientLine(state)+'<button class="ghost" type="button" data-activate-outreach="'+Number(id)+'" data-ready="'+Boolean(state.can_activate)+'"'+(!state.can_activate||pending||sent?' disabled':'')+'>'+(pending?'Sending…':sent?'Sent':state.can_activate?'Activate workflow':state.state==='review'?'Checking status':state.state==='stopped'?'Stopped':'Not sent')+'</button><p class="outreach-reason">'+esc(window.sendMessage(sendStatus,state,state.reason))+'</p>'+window.sendDetails(state.reason,state.reason_codes);
   if(state.state==='active'||state.state==='stopped')html+='<details class="send-details"><summary>Follow-ups &amp; booking</summary><ol><li>Initial email: '+esc(state.initial)+'</li><li>Follow-ups: '+esc(state.followups)+'</li><li>Calendar: '+esc(state.booking)+'</li></ol></details>';
-  var preview=state.preview;if(preview)html+='<details><summary>Review message &amp; résumé</summary><p>To: '+esc(preview.recipient)+'</p><p>'+esc(preview.subject)+'</p><p class="email-copy">'+esc(preview.body)+'</p><p>Attachment: '+esc(preview.attachment)+'</p></details>';
+  var preview=state.preview;if(preview)html+='<details><summary>Review message</summary><p>To: '+esc(preview.recipient)+'</p><p>'+esc(preview.subject)+'</p><p class="email-copy">'+esc(preview.body)+'</p><p>Attachment: '+esc(preview.attachment)+'</p></details>';
   return html+'</div>';
 };
 
@@ -293,11 +293,11 @@ window.selectionControl=function(ref){
   var sendStatus=window.emailSendStatus(statusView,running),sent=sendStatus==='Sent';
   var disabled=running||active||review||stopped||sent;
   var label=sent?'Sent':stopped?'Stopped':entry.pending?'Sending…':state.status==='queued'?'Sending…':running?'Sending…':active?'Check status':held&&entry.job&&entry.job.activation_policy==='selected-email-v2'?'Try again':entry.actionLabel||'Activate workflow';
-  var reason=entry.error||workflow.reason||(running?'Checking the email and sending your message…':'Sends your message and résumé. No extra confirmation.');
+  var reason=entry.error||workflow.reason||(running?'Checking the email and sending your message…':'Sends your message with your website link. No extra confirmation.');
   if(state.status==='failed'||state.status==='cancelled')reason=state.error||'Workflow stopped. Review its saved status before starting again.';
   if(sent&&workflow.outreach.reason)reason=workflow.outreach.reason;
   var html='<div class="outreach-workflow selection-workflow" data-selection-card="'+esc(id)+'"><p class="email-send-status" role="status"><b>'+esc(sendStatus)+'</b></p>'+window.recipientLine(workflow.outreach)+'<button class="ghost" type="button" data-select-workflow="'+esc(JSON.stringify(ref))+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button><p>'+esc(window.sendMessage(sendStatus,workflow.outreach,entry.error||workflow.reason)||(reason))+'</p>';
-  html+='<button class="ghost" type="button" data-preview-selection="'+esc(JSON.stringify(ref))+'"'+(entry.previewLoading?' disabled':'')+'>'+(entry.previewLoading?'Loading email…':'View email &amp; résumé')+'</button>'+window.messagePreview(entry.preview)+(entry.previewError?'<p>'+esc(entry.previewError)+'</p>':'');
+  html+='<button class="ghost" type="button" data-preview-selection="'+esc(JSON.stringify(ref))+'"'+(entry.previewLoading?' disabled':'')+'>'+(entry.previewLoading?'Loading email…':'View email')+'</button>'+window.messagePreview(entry.preview)+(entry.previewError?'<p>'+esc(entry.previewError)+'</p>':'');
   if(window.renderWorkingActivity&&entry.job)html+=window.renderWorkingActivity(state);
   html+=window.sendDetails(sent?reason:entry.error||workflow.reason,workflow.reason_codes);
   if(entry.error&&!(window.workspaceAccess||{}).signed_in)html+='<p><a href="/login">Sign in to activate this business</a>. Your research will be restored when you return.</p>';
@@ -401,7 +401,7 @@ window.bulkControl=function(group){
   var batch=entries.length&&entries.every(function(e){return e.job&&e.job.bulk&&e.job.activation_policy==='selected-email-v2';}),done=batch&&!busy;
   var disabled=!refs.length||refs.length>20||busy||done;
   var label=busy?'Sending…':done?'Finished':('Activate all with email ('+refs.length+')');
-  var note=refs.length>20?'Filter to 20 or fewer businesses with email before starting.':refs.length?'Send your message and résumé to these '+refs.length+' businesses.':'Businesses will appear here as emails are found. No emails have been selected.';
+  var note=refs.length>20?'Filter to 20 or fewer businesses with email before starting.':refs.length?'Send your message with your website link to these '+refs.length+' businesses.':'Businesses will appear here as emails are found. No emails have been selected.';
   return '<div class="outreach-workflow bulk-workflow" data-bulk-group="'+esc(group)+'"><button class="ghost" type="button" data-activate-bulk="'+esc(group)+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button><p>'+esc(note)+'</p><p role="status">'+sent+' of '+refs.length+' emails sent'+(done?' · Review individual results below.':'.')+'</p></div>';
 };
 window.refreshBulkControls=function(){document.querySelectorAll('[data-bulk-group]').forEach(function(el){el.outerHTML=window.bulkControl(el.dataset.bulkGroup);});};

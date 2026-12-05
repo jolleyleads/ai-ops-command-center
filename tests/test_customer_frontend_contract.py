@@ -16,7 +16,7 @@ requestJSON:(path,opts)=>{reads++;assert(path.startsWith('/api/chat/workflows/pr
 workspaceMutation:()=>{writes++;throw Error('Preview must not send');}};
 vm.runInNewContext(activity+helpers+source.slice(source.indexOf('// Selected-business workflows:')),context);
 const w=context.window,ref={kind:'lead',lead_id:42};
-assert(w.selectionControl(ref).includes('View email &amp; résumé'));
+assert(w.selectionControl(ref).includes('View email'));
 (async()=>{
  await w.previewSelection(ref);
  const html=w.selectionControl(ref);
@@ -129,7 +129,7 @@ vm.runInNewContext(code,context);
 const ref={kind:'research',job_id:'research-one',key:'source-one'};
 const html=context.window.selectionControl(ref);
 assert(html.includes('Activate workflow')&&!html.includes(' disabled'));
-assert(html.includes('Sends your message and résumé')&&html.includes('No extra confirmation'));
+assert(html.includes('Sends your message with your website link')&&html.includes('No extra confirmation'));
 assert.equal(posts,0);assert.equal(reads,0);
 (async()=>{
  const pending=context.window.activateSelection(ref);context.window.activateSelection(ref);await pending;await Promise.resolve();

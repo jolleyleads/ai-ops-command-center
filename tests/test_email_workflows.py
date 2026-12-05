@@ -123,7 +123,7 @@ def test_preview_is_read_only_and_uses_the_same_unresearched_message(client,monk
     row=add(client,'owner@example.com')[0]
     preview=client.get('/api/chat/email-workflows/'+row['id']+'/preview',headers=HEADERS).json['preview']
     assert preview['recipient']=='owner@example.com' and preview['body'].startswith('Hey there')
-    assert 'Your work at' not in preview['body'] and preview['attachment'].endswith('.docx')
+    assert 'Your work at' not in preview['body'] and preview['attachment']=='None — website link included'
     assert jobs.CampaignExecutionJob.query.count()==0
 
 

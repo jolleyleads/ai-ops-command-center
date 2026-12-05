@@ -133,8 +133,8 @@ def test_draft_preview_is_read_only_and_changed_preview_cannot_send(workspace,mo
     lead=saved_lead(status='drafted',subject='Old draft',body='Legacy copy')
     preview=workspace.get(f'/api/chat/dashboard/leads/{lead.id}',headers=AUTH).json['draft_preview']
     assert preview['recipient']==lead.contact_email
-    assert preview['body'].count('👋')==preview['body'].count('🙂')==1
-    assert preview['attachment'].endswith('.docx')
+    assert 'https://automakeai.live' in preview['body']
+    assert preview['attachment']=='None — website link included'
     assert lead.body=='Legacy copy' and oa.OutreachSendAttempt.query.count()==0
     lead.contact_email='changed@acme.example';oa.db.session.commit()
     response=workspace.post(f'/api/chat/leads/{lead.id}/activate-outreach',headers=AUTH,json={'activate':True,'draft_revision':preview['revision']})

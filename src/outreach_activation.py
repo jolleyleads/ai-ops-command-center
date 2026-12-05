@@ -3,6 +3,7 @@ from datetime import timedelta
 from app import db
 import outreach_automation as oa
 from workspace_security import current_workspace, OWNER
+from src.outreach_copy import approved_initial
 
 
 def activation_view(lead):
@@ -55,8 +56,8 @@ def activation_view(lead):
             view.update(reason='A persisted approved draft is required before activation.')
             return view
     view.update(can_activate=True,state='ready',label='Activate outreach',
-                reason='Sends your approved message with two emojis and résumé, then follows your reply and scheduling workflow. All send checks run again.',
-                preview={'recipient':lead.contact_email,'subject':lead.subject,'body':lead.body,'attachment':'Matthew_Jolley_AI_Automation_Resume.docx'})
+                reason='Sends your approved reply-first message with your website link, then follows your reply and scheduling workflow. All send checks run again.',
+                preview={'recipient':lead.contact_email,**approved_initial(lead,oa._server_qualification_inputs(lead)[2]),'attachment':'None — website link included'})
     return view
 
 
@@ -84,13 +85,6 @@ def activate_prepared_contact(lead):
         return jsonify(ok=True,already_active=True,lead_id=lead.id,outreach=state)
     if not state['can_activate']:
         return jsonify(ok=False,error=state['reason'],outreach=state),409
-    # Fail before a provider attempt if the pinned résumé cannot be attached.
-    from email.message import EmailMessage
-    from src.outreach_copy import add_resume_attachment, RESUME_LINE
-    from src.execution_deadline import checkpoint
-    checkpoint('checking_resume_attachment')
-    try:add_resume_attachment(EmailMessage(),RESUME_LINE)
-    except (OSError,ValueError):return jsonify(ok=False,error='The approved résumé attachment requires attention. No email was sent.'),409
     # Check OAuth before creating a provider attempt: an expired grant should
     # request reconnection rather than strand a never-sent email in review.
     try:oa.gmail_access_token()

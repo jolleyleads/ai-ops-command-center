@@ -21,6 +21,7 @@ def setup():
 
 def test_receipts_update_only_origin_campaign_and_do_not_double_count(setup):
     first,other,lead=setup
+    lead.subject='Jane, missed inquiries?'
     with reporting_campaign(other.id):attribute_new_lead(lead)
     oa.db.session.commit()
     before=campaign_outcomes(first)
@@ -37,6 +38,7 @@ def test_receipts_update_only_origin_campaign_and_do_not_double_count(setup):
     actual=campaign_outcomes(first)
     assert actual['counts']['sent']==actual['counts']['replies']==actual['counts']['positive_replies']==actual['counts']['booked']==1
     assert actual['rates']['reply_rate_per_sent']==actual['rates']['booking_rate_per_sent']==100
+    assert actual['subject_breakdown']['Missed inquiries']=={'sent':1,'replies':1,'positive_replies':1,'booked':1,'positive_reply_rate':100}
     assert actual['delivered'] is actual['customers'] is actual['revenue'] is None
     assert campaign_outcomes(other)['counts']['sent']==0
     assert CampaignMembership.query.count()==1

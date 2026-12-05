@@ -1,13 +1,11 @@
-"""Matthew's approved first-touch copy and pinned résumé attachment."""
+"""Evidence-backed, reply-first outreach copy."""
 import hashlib
-from pathlib import Path
 import re
 
 from src.company_identity import owned_host
 
-RESUME_PATH = Path(__file__).resolve().parents[1] / 'assets' / 'Matthew_Jolley_AI_Automation_Resume.docx'
-RESUME_SHA256 = '1d1dcdd52b03f9cd9fc0abd94c9a390e820dbced7a42f8e10ef988642e9dc80f'
-RESUME_LINE = 'I’ve attached my résumé so you can get to know me a little better.'
+WEBSITE = 'https://automakeai.live'
+SIGNATURE = f'Matt Jolley\nFounder | AutoMake AI\n{WEBSITE}\n757 840 9648'
 
 
 def plain(value, limit=300):
@@ -32,58 +30,68 @@ def initial_email(lead, evidence, quote=''):
     supported = 12 <= len(quote) <= 180 and not re.search(r'https?://|@|[“”\r\n]', quote)
     supported = supported and any(quote in ' '.join(str(row.get('page_text') or row.get('text') or '').split())
                                   for row in sources)
-    research = (
-        f'I looked into {company}, and this stood out to me on your website: “{quote}”.'
-        if supported else
-        f'I came across {company} and had a question about your customer outreach.'
-    )
+    research = f'I saw this on your website: “{quote}”.' if supported else ''
     if getattr(lead, 'verification', '') == 'USER_PROVIDED':
         company = 'your business'
         recipient = plain(lead.contact_name).split(' ')[0] if lead.contact_name else 'there'
-        research = 'I wanted to introduce myself and ask about your customer outreach.'
+        research = ''
         supported = False
-    subject = f'{recipient}, a quick question about your business'[:160] if lead.contact_name else f'A quick question for {company}'[:160]
-    body = f'''Hey {recipient},
-
-I'm Matt Jolley, the founder of AutoMake AI. This is a genuine business introduction, and you can reach me directly. I know you probably get flooded with sales emails and scams every day, so I'll keep this short.
-
-{research}
-
-It made me wonder: how many potential customers might be slipping through the cracks because you're too busy running your business to consistently follow up?
-
-I build systems that automate customer outreach, follow-ups and appointment booking, so businesses can turn more inquiries into booked jobs.
-
-I'm not asking you to buy anything today. I'd genuinely like to see if there's an opportunity to help your business capture more revenue.
-
-Would you be open to a quick conversation?
-
-{RESUME_LINE}
-
-Matt Jolley
-Founder | AutoMake AI
-automakeai.live
-757 840 9648
-
-If this isn't relevant, just reply and let me know.'''
+    context = f'{company} {quote if supported else ""}'.lower()
+    if re.search(r'\bhvac\b|heating|cooling|air conditioning', context):
+        question = 'What happens when a customer calls while your crew is on a service job?'
+    elif re.search(r'electric|electrical', context):
+        question = 'Who follows up on estimates when your crew is out on a job?'
+    elif re.search(r'roof', context):
+        question = 'Who follows up with homeowners who have not answered their estimate?'
+    elif re.search(r'contract|construction|plumb', context):
+        question = 'When you are on a jobsite, who handles your next customer inquiry?'
+    else:
+        question = 'What happens to new inquiries when your team is busy with customers?'
+    # Stable assignment by company prevents changing a preview on refresh.
+    assignment = company if company != 'your business' else getattr(lead, 'contact_email', '') or recipient
+    variant = hashlib.sha256(assignment.casefold().encode()).digest()[0] % 2
+    topic = 'missed inquiries?' if variant == 0 else 'open estimates?'
+    subject = f'{recipient}, {topic}' if lead.contact_name else topic.capitalize()
+    paragraphs = [f'Hey {recipient},', question]
+    if research:
+        paragraphs.append(research)
+    paragraphs.extend([
+        'I help businesses follow up on missed inquiries and open estimates, and book appointments automatically.',
+        'Would you like to see a quick example for your business?',
+        SIGNATURE,
+        'If this is not relevant, reply unsubscribe and I will stop reaching out.',
+    ])
+    body = '\n\n'.join(paragraphs)
     return {'subject': subject, 'body': body,
-            'template': 'matthew_personal_outreach_v2', 'compliment_source_backed': bool(supported)}
+            'template': f'reply_first_v3_{variant}', 'compliment_source_backed': bool(supported)}
 
 
-def add_resume_attachment(message, body):
-    if RESUME_LINE not in body:
-        return
-    content = RESUME_PATH.read_bytes()
-    if hashlib.sha256(content).hexdigest() != RESUME_SHA256:
-        raise ValueError('OUTREACH_RESUME_INTEGRITY_FAILED')
-    message.add_attachment(content, maintype='application',
-                           subtype='vnd.openxmlformats-officedocument.wordprocessingml.document',
-                           filename=RESUME_PATH.name)
+def followup_email(lead, number):
+    subject = getattr(lead, 'subject', '') or 'Missed inquiries?'
+    recipient = plain(lead.contact_name).split(' ')[0] if lead.contact_name else 'there'
+    if number == 1:
+        message = ('One other thought: old estimates can turn into booked work with timely follow-up. '
+                   'I can show you how to keep that follow-up running without adding another task to your day.\n\n'
+                   'Would seeing an example be useful?')
+    else:
+        message = ('Last note from me. If keeping up with customer inquiries or estimates is a priority, '
+                   'I would be happy to share a simple workflow.\n\nIs that something worth exploring?')
+    return {'subject': subject, 'body': f'Hey {recipient},\n\n{message}\n\n{SIGNATURE}\n\nIf not, reply unsubscribe and I will stop reaching out.'}
+
+
+def subject_variant(subject):
+    """Group actual persisted subjects (also preserved by follow-ups)."""
+    subject = str(subject or '').casefold().strip()
+    for suffix, variant in [('missed inquiries?', 'Missed inquiries'), ('open estimates?', 'Open estimates')]:
+        if subject == suffix or subject.endswith(', ' + suffix):
+            return variant
+    return None
 
 
 def matches_initial_email(lead, evidence, subject, body):
     """Recognize the approved template, allowing its source-backed compliment."""
     quote = ''
-    match = re.search(r'^I looked into .+?, and this stood out to me on your website: “(.+)”\.$', str(body or ''), re.M)
+    match = re.search(r'^I saw this on your website: “(.+)”\.$', str(body or ''), re.M)
     if match:
         quote = match.group(1)
     expected = initial_email(lead, evidence, quote)
