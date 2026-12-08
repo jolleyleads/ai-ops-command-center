@@ -256,3 +256,16 @@ def test_import_details_update_separately_after_workflow_is_active(client,monkey
     assert reopened['phone']=='757-555-0100'
     assert add(client,'owner@example.com')[0]['name']=='Casey Owner'
     assert jobs.CampaignExecutionJob.query.count()==0
+
+
+def test_import_mixed_phone_directory_survives_refresh_and_retry(client):
+    from src.lead_pdf_import import parse_directory
+    rows = parse_directory('1. First Company\nCasey Example, manager\n(757) 555-0100 | Office\n'
+                           '2. Second Company\n757-555-0101 | Office | hello@example.com')
+    for _ in range(2):
+        response = client.post('/api/chat/email-workflows', headers=HEADERS, json={'contacts': rows})
+        assert response.status_code == 200
+    saved = client.get('/api/chat/email-workflows', headers=HEADERS).json
+    assert saved['phones'] == [{'company': 'First Company', 'name': 'Casey Example', 'phone': '(757) 555-0100'}]
+    assert [(row['email'], row['phone']) for row in saved['contacts']] == [('hello@example.com', '757-555-0101')]
+    assert jobs.CampaignExecutionJob.query.count() == 0

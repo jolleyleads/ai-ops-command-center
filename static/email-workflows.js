@@ -11,7 +11,7 @@
     return Array.from(new Set(normalized.split(/[\s,;]+/).filter(Boolean).map(function(email){return email.toLowerCase();})));
   };
   window.renderEmailWorkflowDesk=function(panel,importOnly){
-    var generation=++mount,pdfContacts=new Map();
+    var generation=++mount,pdfContacts=new Map(),savedPhones=[];
     clearTimeout(timer);if(recognition){recognition.stop();recognition=null;}
     panel.innerHTML='<div class="workspace-heading"><div><h1>'+(importOnly?'Import Leads':'Email workflows')+'</h1><p class="meta">'+(importOnly?'Upload a lead PDF or paste contact details, then choose which leads to activate.':'Add email addresses, choose your recipients, and activate their workflows.')+'</p></div><button class="ghost email-workflows-primary" type="button" id="activate-email-workflows" disabled>Activate all workflows</button></div>'+
       '<section class="email-workflow-entry lead"><label for="workflow-emails"><b>Type or say an email address</b></label><textarea id="workflow-emails" rows="3" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="name@company.com&#10;Add more addresses on separate lines"></textarea>'+
@@ -55,7 +55,7 @@
           (row.reason?'<p class="meta">'+esc(row.reason)+'</p>':'')+'<div class="email-workflow-preview" data-email-preview-for="'+esc(row.id)+'"></div></article>';
       }).join(''):importOnly?'<div class="workspace-empty"><h2>Your saved contacts will appear here</h2><p>Add reviewed leads above to select and activate them. Imported and manually added contacts are also available in Email workflows.</p></div>':'<div class="workspace-empty"><h2>Your email workflows will appear here</h2><p>Add one or more email addresses above. Each address gets its own workflow and selection box.</p></div>';
       var directory=panel.querySelector('#import-contact-directory');
-      var details=contacts.filter(function(row){return row.name||row.phone;});
+      var details=contacts.filter(function(row){return row.name||row.phone;}).concat(savedPhones);
       directory.innerHTML=details.length?details.map(function(row){return '<article class="import-saved-contact"><b>'+esc(row.name||row.company||'Contact')+'</b>'+(row.company&&row.name?'<span class="meta">'+esc(row.company)+'</span>':'')+'<span>'+esc(row.phone||'No phone number in PDF')+'</span></article>';}).join(''):'<p class="meta">Saved names and phone numbers will appear here.</p>';
       updateSelection();
     }
@@ -63,7 +63,7 @@
       clearTimeout(timer);
       return requestJSON(API+'/api/chat/email-workflows',{cache:'no-store'}).then(function(data){
         if(!current())return;
-        contacts=data.contacts||[];contacts.forEach(function(row){if(!seen.has(row.id)&&row.can_activate)selected.add(row.id);seen.add(row.id);});
+        savedPhones=data.phones||[];contacts=data.contacts||[];contacts.forEach(function(row){if(!seen.has(row.id)&&row.can_activate)selected.add(row.id);seen.add(row.id);});
         renderRows();
         if(notice.dataset.connectionError){delete notice.dataset.connectionError;message('Workflow status refreshed. Review the statuses below.');}
         if(contacts.some(function(row){return ['queued','running'].includes(row.status);}))timer=setTimeout(load,2500);
@@ -147,20 +147,20 @@
     var importBox=panel.querySelector('#lead-import'),addLeads=panel.querySelector('#add-workflow-leads');
     function previewPdf(file){
       if(!file||pdf.disabled)return;
-      if(leadRows.value.trim()){message('Add or clear the current preview before importing another PDF.',true);return;}
+      if(leadRows.value.trim()||pdfContacts.size){message('Add or clear the current preview before importing another PDF.',true);return;}
       if(file.size>5*1024*1024){message('Use a PDF up to 5 MB.',true);return;}
       var form=new FormData();form.append('pdf',file);
       pdf.disabled=true;addLeads.disabled=true;message('Reading the PDF…');
       workspaceMutation('/api/chat/email-workflows/pdf-preview',{method:'POST',body:form})
         .then(function(result){
           if(!current())return;
-          pdfContacts=new Map(result.contacts.map(function(row){return [String(row.email).toLowerCase(),row];}));
-          leadRows.value=Array.from(pdfContacts.keys()).join('\n');
+          pdfContacts=new Map(result.contacts.map(function(row,index){return [row.email?row.email.toLowerCase():'#phone-'+index,row];}));
+          leadRows.value=Array.from(pdfContacts.keys()).filter(function(key){return key[0]!=='#';}).join('\n');
           panel.querySelector('#import-contact-details').innerHTML=Array.from(pdfContacts.entries()).map(function(entry){
             var email=entry[0],row=entry[1];
             return '<article class="import-detail"><label>Name<input type="text" data-import-email="'+esc(email)+'" data-import-field="name" maxlength="300" value="'+esc(row.name||'')+'"></label><label>Phone number<input type="tel" data-import-email="'+esc(email)+'" data-import-field="phone" maxlength="80" value="'+esc(row.phone||'')+'"></label><label>Company<input type="text" data-import-email="'+esc(email)+'" data-import-field="company" maxlength="300" value="'+esc(row.company||'')+'"></label></article>';
           }).join('');
-          message(pdfContacts.size+' email addresses extracted. Review emails and contact details in their separate sections, then choose Add imported leads.');
+          message(result.contacts.filter(function(row){return row.email;}).length+' emails and '+result.contacts.filter(function(row){return row.phone;}).length+' phone numbers extracted. Review emails and contact details in their separate sections, then choose Add imported leads.');
         }).catch(function(error){message(error.message,true);})
         .finally(function(){pdf.value='';pdf.disabled=false;addLeads.disabled=false;});
     }
@@ -172,12 +172,16 @@
     };
     addLeads.onclick=function(){
       var emails=window.parseWorkflowEmails(leadRows.value);
-      if(!emails.length){message('Paste email addresses or choose a PDF first.',true);return;}
+
       if(emails.some(function(email){return email.length>254||! /^[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}$/i.test(email);})){message('Use email addresses only in the email section. Names and phone numbers belong in the separate contact details section.',true);return;}
       panel.querySelectorAll('[data-import-field]').forEach(function(field){
         var row=pdfContacts.get(field.dataset.importEmail);if(row)row[field.dataset.importField]=field.value.trim();
       });
       var rows=emails.map(function(email){var details=pdfContacts.get(email)||{};return {email:email,name:details.name||'',phone:details.phone||'',company:details.company||''};});
+      pdfContacts.forEach(function(row,key){
+        if(row.phone && !emails.includes(key))rows.push({name:row.name||'',phone:row.phone,company:row.company||''});
+      });
+      if(!rows.length){message('Add an email address or phone number first.',true);return;}
       addLeads.disabled=true;
       workspaceMutation('/api/chat/email-workflows',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contacts:rows})})
         .then(function(result){
