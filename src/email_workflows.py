@@ -38,6 +38,17 @@ class EmailWorkflowContactDetails(db.Model):
     company = db.Column(db.String(300), default='')
 
 
+class ImportedPhoneContact(db.Model):
+    id = db.Column(db.String(64), primary_key=True)
+    workspace_id = db.Column(db.String(96), nullable=False, index=True)
+    phone = db.Column(db.String(80), nullable=False)
+    company = db.Column(db.String(300), default='')
+    name = db.Column(db.String(300), default='')
+
+    def view(self):
+        return {'phone': self.phone, 'company': self.company, 'name': self.name}
+
+
 with app.app_context():
     db.create_all()
 
@@ -176,7 +187,8 @@ def email_workflow_contacts():
         return jsonify(ok=False, error='Sign in to the connected workspace to manage email workflows.'), 403
     if request.method == 'GET':
         rows = EmailWorkflowContact.query.filter_by(workspace_id=OWNER).order_by(EmailWorkflowContact.created_at.desc()).limit(500).all()
-        return jsonify(ok=True, contacts=[contact_view(row) for row in rows])
+        phones = ImportedPhoneContact.query.filter_by(workspace_id=OWNER).all()
+        return jsonify(ok=True, contacts=[contact_view(row) for row in rows], phones=[row.view() for row in phones])
     data = request.get_json(silent=True) or {}
     supplied = data.get('contacts') if isinstance(data, dict) else None
     if supplied is None and isinstance(data, dict) and isinstance(data.get('emails'), list):
@@ -184,12 +196,17 @@ def email_workflow_contacts():
     if not isinstance(supplied, list) or not 1 <= len(supplied) <= 100:
         return jsonify(ok=False, error='Add between 1 and 100 contacts at a time.'), 400
     contacts = {}
+    phones = {}
     fields = {'email': 254, 'name': 300, 'phone': 80, 'company': 300}
     for item in supplied:
         if not isinstance(item, dict) or any(not isinstance(item.get(field, ''), str) for field in fields):
             return jsonify(ok=False, error='Check the contact fields before adding them.'), 400
         details = {field: ' '.join(item.get(field, '').split()) for field in fields}
         email = oa.normalize_email(details['email'])
+        if not email and re.fullmatch(r'[+0-9(). -]+', details['phone']) and 7 <= len(re.sub(r'\D', '', details['phone'])) <= 15 and all(len(details[f]) <= limit for f,limit in fields.items()):
+            identity = [OWNER, re.sub(r'\D', '', details['phone']), details['company'].casefold(), details['name'].casefold()]
+            phones[hashlib.sha256(json.dumps(identity).encode()).hexdigest()] = details
+            continue
         if not EMAIL_RE.fullmatch(email) or any(len(details[field]) > limit for field, limit in fields.items()):
             return jsonify(ok=False, error='Check the email addresses and contact field lengths.'), 400
         contacts.setdefault(email, details)
@@ -233,6 +250,13 @@ def email_workflow_contacts():
                 lead.evidence_json = json.dumps(evidence)
             db.session.commit()
             rows.append(contact_view(row))
+    for key, details in phones.items():
+        with discovery_lock('provided-phone-contact', key) as acquired:
+            if not acquired:
+                return jsonify(ok=False, error='Phone import in progress. Retry this import.'), 409
+            db.session.merge(ImportedPhoneContact(id=key, workspace_id=OWNER, phone=details['phone'],
+                                                 company=details['company'], name=details['name']))
+            db.session.commit()
     return jsonify(ok=True, contacts=rows, message='Contacts added and ready to review.')
 
 
