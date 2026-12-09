@@ -172,7 +172,9 @@
       event.preventDefault();importBox.open=true;previewPdf(event.dataTransfer.files[0]);
     };
     var purpose=panel.querySelector('#import-purpose'),subject=panel.querySelector('#import-subject'),body=panel.querySelector('#import-body');
+    var hiringDefaultsReady=false;
     purpose.onchange=function(){
+      hiringDefaultsReady=false;
       panel.querySelector('#import-intro-fields').hidden=purpose.value==='business';
       var drafts={job:['Automation Engineering Opportunities','Hi {{first_name}},\n\nI am reaching out to inquire about automation engineering opportunities at {{company}}. I developed AutoMake AI and have hands-on experience building AI-powered workflows, API integrations and business automation systems. I would welcome the opportunity to discuss how I can contribute to your team.\n\nMatthew Jolley\nGitHub: https://github.com/jolleyleads\nPortfolio: https://automakeai.live'],partner:['Potential partnership','Hi {{first_name}},\n\nI would like to explore a potential business partnership with {{company}}.\n\nMatthew Jolley'],custom:['','']};
       var draft=drafts[purpose.value]||['',''];subject.value=draft[0];body.value=draft[1];
@@ -181,6 +183,7 @@
         status.textContent='Checking saved hiring introduction and résumé…';
         requestJSON(API+'/api/chat/email-workflows/hiring-introduction',{cache:'no-store'}).then(function(data){
           if(!current()||purpose.value!=='job')return;
+          hiringDefaultsReady=!!(data.introduction&&data.attachment);
           if(data.introduction&&subject.value===draft[0]&&body.value===draft[1]){
             subject.value=data.introduction.subject;body.value=data.introduction.body;
           }
@@ -200,6 +203,7 @@
         if(row.phone && !emails.includes(key))rows.push({name:row.name||'',phone:row.phone,company:row.company||''});
       });
       if(!rows.length){message('Add an email address or phone number first.',true);return;}
+      if(purpose.value==='job'&&!hiringDefaultsReady){message('Wait for the saved hiring introduction and résumé, or refresh and try again.',true);return;}
       var introduction=purpose.value==='business'?null:{purpose:purpose.value,subject:subject.value.trim(),body:body.value.trim()};
       if(introduction&&(!introduction.subject||!introduction.body)){message('Enter an introduction subject and message.',true);return;}
       addLeads.disabled=true;

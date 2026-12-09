@@ -133,7 +133,7 @@ function add(role,html){var d=document.createElement("div");feed.classList.remov
 function requestJSON(url,options){
 options=options||{};
 var method=String(options.method||'GET').toUpperCase(),path=String(url).replace(API,'').split('?')[0];
-var safeRead=method==='GET'&&(/^\/api\/(?:research\/jobs|demo\/campaigns\/jobs)\//.test(path)||['/api/health','/api/chat/access','/api/chat/campaign-settings','/api/chat/email-workflows','/api/chat/email-workflows/verified-available'].indexOf(path)!==-1);
+var safeRead=method==='GET'&&(/^\/api\/(?:research\/jobs|demo\/campaigns\/jobs)\//.test(path)||['/api/health','/api/chat/access','/api/chat/campaign-settings','/api/chat/email-workflows','/api/chat/email-workflows/verified-available','/api/chat/email-workflows/hiring-introduction'].indexOf(path)!==-1);
 var safeStart=method==='POST'&&options.headers&&options.headers['Idempotency-Key']&&['/api/research/jobs','/api/chat/campaigns/prepare'].indexOf(path)!==-1;
 function attempt(number){
   var controller=typeof AbortController!=='undefined'?new AbortController():null;
@@ -314,4 +314,4 @@ window.openResearchLink=function(){
 window.addEventListener('load',window.openResearchLink);
 
 
-</script><script src="/chat-operator/dashboard.js?v=free-trial-48h-1" defer></script><script src="/chat-operator/access.js?v=free-trial-48h-1"></script><script src="/static/email-workflows.js?v=email-workflow-desk-5" defer></script></body></html>
+</script><script src="/chat-operator/dashboard.js?v=free-trial-48h-1" defer></script><script src="/chat-operator/access.js?v=free-trial-48h-1"></script><script src="/static/email-workflows.js?v=hiring-resume-1" defer></script></body></html>
