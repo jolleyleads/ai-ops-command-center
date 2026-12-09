@@ -20,7 +20,7 @@ def _url(v:Any)->bool:
         return p.scheme in {"http","https"} and bool(p.hostname)
     except Exception:return False
 
-def validate_outreach_message(lead:Dict[str,Any],subject:Any,body:Any)->Dict[str,Any]:
+def validate_outreach_message(lead:Dict[str,Any],subject:Any,body:Any, *, approved_urls=())->Dict[str,Any]:
     """Fail closed before any send side effect."""
     reasons=[]
     subject=_clean(subject,500);body=_clean(body,6000)
@@ -38,7 +38,7 @@ def validate_outreach_message(lead:Dict[str,Any],subject:Any,body:Any)->Dict[str
         evidence_text=str(evidence)
     # URLs must be source-backed or the owner's explicitly approved website.
     for u in URL_RE.findall(body):
-        if u != WEBSITE and u not in evidence_text and u!=_clean(lead.get("source_url"),1800):
+        if u != WEBSITE and u not in approved_urls and u not in evidence_text and u!=_clean(lead.get("source_url"),1800):
             reasons.append("UNSUPPORTED_URL_IN_MESSAGE");break
 
     # Never execute an outreach send for a record carrying an opt-out signal.
@@ -58,9 +58,9 @@ def validate_send_receipt(receipt:Dict[str,Any])->Dict[str,Any]:
     if not thread_id:reasons.append("MISSING_THREAD_ID")
     return {"ok":not reasons,"validated":not reasons,"reasons":reasons,"message_id":message_id,"thread_id":thread_id}
 
-def execute_outreach_send(lead:Dict[str,Any],send_func)->Dict[str,Any]:
+def execute_outreach_send(lead:Dict[str,Any],send_func, *, approved_urls=())->Dict[str,Any]:
     """Validate -> send once -> validate receipt. Caller persists state only on success."""
-    gate=validate_outreach_message(lead,lead.get("subject"),lead.get("body"))
+    gate=validate_outreach_message(lead,lead.get("subject"),lead.get("body"),approved_urls=approved_urls)
     if not gate["ok"]:return {"ok":False,"stage":"blocked","gate":gate,"send_receipt":{}}
     raw=send_func(gate["recipient"],gate["subject"],gate["body"],_clean(lead.get("gmail_thread_id"),255))
     receipt=validate_send_receipt(raw)

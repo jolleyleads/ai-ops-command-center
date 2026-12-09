@@ -269,3 +269,78 @@ def test_import_mixed_phone_directory_survives_refresh_and_retry(client):
     assert saved['phones'] == [{'company': 'First Company', 'name': 'Casey Example', 'phone': '(757) 555-0100'}]
     assert [(row['email'], row['phone']) for row in saved['contacts']] == [('hello@example.com', '757-555-0101')]
     assert jobs.CampaignExecutionJob.query.count() == 0
+
+
+def test_hiring_defaults_preserved_and_pdf_attached_only_by_explicit_activation(client, monkeypatch):
+    import base64
+    import hashlib
+    from email import policy
+    from email.parser import BytesParser
+    import gmail_reconciliation as gmail
+    from src.hiring_resume import FILENAME
+
+    pdf = b'%PDF-1.7\n% fixture only'
+    sha = hashlib.sha256(pdf).hexdigest()
+    monkeypatch.setenv('HIRING_RESUME_SHA256', sha)
+    encoded = base64.b64encode(pdf).decode()
+    monkeypatch.setenv('HIRING_RESUME_B64_1', encoded[:7])
+    monkeypatch.setenv('HIRING_RESUME_B64_2', encoded[7:])
+    monkeypatch.setenv('HIRING_INTRO_SUBJECT', 'Saved hiring subject')
+    monkeypatch.setenv('HIRING_INTRO_BODY', 'Saved hiring body')
+    monkeypatch.setattr(gmail, 'gmail_access_token', lambda:'fake-token')
+    sent = []
+
+    class Response:
+        ok = True
+        def json(self):
+            return {'id': 'msg'+str(len(sent)), 'threadId': 'thr'+str(len(sent))}
+
+    def fake_send(url, **kwargs):
+        assert url == 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
+        raw = kwargs['json']['raw']
+        sent.append(BytesParser(policy=policy.default).parsebytes(
+            base64.urlsafe_b64decode(raw+'='*((-len(raw))%4))))
+        return Response()
+
+    monkeypatch.setattr(gmail.requests, 'post', fake_send)
+    config = client.get('/api/chat/email-workflows/hiring-introduction', headers=HEADERS)
+    assert config.json['introduction']['subject'] == 'Saved hiring subject'
+    assert config.json['attachment'] == FILENAME
+    assert client.get('/api/chat/email-workflows/hiring-introduction').status_code in {401,403}
+    response = client.post('/api/chat/email-workflows', headers=HEADERS, json={
+        'contacts':[{'email':'anna@example.com','name':'Anna Recruiter','company':'Example'}],
+        'introduction':{'purpose':'job','subject':'Custom application','body':'Hi {{first_name}}, applying at {{company}}.\nGitHub: https://github.com/jolleyleads\nPortfolio: https://automakeai.live'}})
+    assert response.status_code == 200, response.json
+    hire = response.json['contacts'][0]
+    sales = add(client,'hvac@example.com')[0]
+    preview = client.get('/api/chat/email-workflows/'+hire['id']+'/preview',headers=HEADERS).json['preview']
+    assert preview['attachment'] == FILENAME and 'Anna' in preview['body']
+    assert not sent
+    queued = activate(client, [hire['id'], sales['id']])
+    assert not sent
+    _, result = run_job(queued)
+    assert len(sent) == 2, result
+    hire_mail = next(item for item in sent if str(item['To']) == 'anna@example.com')
+    sales_mail = next(item for item in sent if str(item['To']) == 'hvac@example.com')
+    assert hire_mail['Subject'] == 'Custom application'
+    assert 'Hi Anna, applying at Example.' in hire_mail.get_body().get_content()
+    attachment, = hire_mail.iter_attachments()
+    assert attachment.get_content_type() == 'application/pdf'
+    assert attachment.get_filename() == FILENAME and attachment.get_payload(decode=True) == pdf
+    assert not list(sales_mail.iter_attachments())
+    from src.outreach_execution import validate_outreach_message
+    assert 'UNSUPPORTED_URL_IN_MESSAGE' in validate_outreach_message(
+        {'contact_email':'hvac@example.com'}, 'Subject', 'https://github.com/jolleyleads'
+    )['reasons']
+
+
+def test_hiring_with_missing_resume_blocks_before_queueing(client, monkeypatch):
+    monkeypatch.delenv('HIRING_RESUME_SHA256', raising=False)
+    monkeypatch.setattr(oa,'_gmail_send',lambda *a:pytest.fail('A hiring email was sent without its PDF'))
+    response = client.post('/api/chat/email-workflows', headers=HEADERS, json={
+        'emails':['anna@example.com'],
+        'introduction':{'purpose':'job','subject':'Automation role','body':'Hello.'}})
+    assert response.status_code == 200
+    result = activate(client,[response.json['contacts'][0]['id']])
+    assert result.status_code == 409 and 'No emails queued' in result.json['error']
+    assert jobs.CampaignExecutionJob.query.count()==0

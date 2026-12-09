@@ -586,7 +586,9 @@ def _prospect_send_gate(lead, kind):
 def _safe_send(lead: OutreachLead, *, kind: str, sequence: int, subject: str, body: str) -> Dict[str, Any]:
     from src.execution_deadline import checkpoint
     checkpoint("sending")
-    from src.email_workflows import permitted as provided_permitted
+    from src.email_workflows import is_hiring, permitted as provided_permitted
+    if kind == "initial" and is_hiring(lead):
+        return {"ok":False,"stage":"blocked","gate":{"reasons":["HIRING_ATTACHMENT_PROVIDER_REQUIRED"]}}
     provided=provided_permitted(lead,kind)
     if not _recipient_matches_source_domain(lead) and not provided:
         return {"ok":False,"stage":"blocked","gate":{"ok":False,"reasons":["RECIPIENT_COMPANY_DOMAIN_MISMATCH"]}}
@@ -1390,7 +1392,8 @@ def send_outreach(lead_id: int):
         evidence = json.loads(lead.evidence_json or '[]')
     except (ValueError, TypeError):
         evidence = []
-    refresh_initial = untouched and not has_attempt and not matches_initial_email(lead, evidence, lead.subject, lead.body)
+    from src.email_workflows import authorized_custom_intro
+    refresh_initial = untouched and not has_attempt and not authorized_custom_intro(lead) and not matches_initial_email(lead, evidence, lead.subject, lead.body)
     if not lead.subject or not lead.body or refresh_initial:
         from src.outreach_copy import approved_initial
         drafted = {'ok': True, **approved_initial(lead, evidence)}

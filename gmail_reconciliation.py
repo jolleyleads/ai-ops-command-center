@@ -32,13 +32,17 @@ def _message_identity(command_key: str) -> str:
     return f"<aiops-{safe}@mail.aiops.local>"
 
 
-def _gmail_send_identified(to_email: str, subject: str, body: str, *, command_key: str, thread_id: str="") -> Dict[str,Any]:
+def _gmail_send_identified(to_email: str, subject: str, body: str, *, command_key: str, thread_id: str="", attachment=None) -> Dict[str,Any]:
     try:
         token=gmail_access_token();identity=_message_identity(command_key);msg=EmailMessage()
         msg["To"]=to_email;msg["Subject"]=subject;msg["Message-ID"]=identity;msg["X-AI-Ops-Command-ID"]=command_key
         from_email=os.environ.get("GMAIL_FROM_EMAIL","")
         if from_email: msg["From"]=from_email
-        msg.set_content(body);raw=base64.urlsafe_b64encode(msg.as_bytes()).decode().rstrip("=");payload={"raw":raw}
+        msg.set_content(body)
+        if attachment:
+            from src.hiring_resume import FILENAME
+            msg.add_attachment(attachment, maintype="application", subtype="pdf", filename=FILENAME)
+        raw=base64.urlsafe_b64encode(msg.as_bytes()).decode().rstrip("=");payload={"raw":raw}
         if thread_id: payload["threadId"]=thread_id
         response=requests.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",headers={"Authorization":f"Bearer {token}","Content-Type":"application/json"},json=payload,timeout=30)
         if not response.ok:return {"ok":False,"error":f"Gmail error {response.status_code}: {response.text[:500]}","message_identity":identity}
@@ -46,12 +50,12 @@ def _gmail_send_identified(to_email: str, subject: str, body: str, *, command_ke
     except Exception as exc:return {"ok":False,"error":oa._clean(exc,1000),"message_identity":_message_identity(command_key)}
 
 
-def _provider_for_command(command_key: str):
+def _provider_for_command(command_key: str, attachment=None):
     """Use injected provider in tests; deterministic identified provider in production."""
     current=oa._gmail_send
-    if current is not _BASE_GMAIL_SEND:
+    if current is not _BASE_GMAIL_SEND and attachment is None:
         return current
-    return lambda to,sub,text,thread_id="": _gmail_send_identified(to,sub,text,command_key=command_key,thread_id=thread_id)
+    return lambda to,sub,text,thread_id="": _gmail_send_identified(to,sub,text,command_key=command_key,thread_id=thread_id,attachment=attachment)
 
 
 def _headers(message):
@@ -102,8 +106,13 @@ def reconcile_gmail_command(cmd):
 
 
 def hardened_safe_send(lead,*,kind,sequence,subject,body):
-    from src.email_workflows import permitted as provided_permitted
+    from src.email_workflows import initial_hiring_attachment, is_hiring, permitted as provided_permitted
     provided=provided_permitted(lead,kind)
+    attachment = None
+    if kind in {"initial", "reconciled_retry"} and is_hiring(lead):
+        attachment = initial_hiring_attachment(lead) if kind == "initial" and provided else None
+        if not attachment:
+            return {"ok":False,"stage":"blocked","gate":{"reasons":["HIRING_RESUME_MISSING_OR_NOT_AUTHORIZED"]}}
     if not oa._recipient_matches_source_domain(lead) and not provided:
         return {"ok":False,"stage":"blocked","gate":{"ok":False,"reasons":["RECIPIENT_COMPANY_DOMAIN_MISMATCH"]}}
     if not oa._recipient_mailbox_allowed(lead.contact_email):
@@ -122,12 +131,20 @@ def hardened_safe_send(lead,*,kind,sequence,subject,body):
     if attempt is None:
         attempt=oa.OutreachSendAttempt(lead_id=lead.id,kind=kind,sequence=sequence,recipient=address,idempotency_key=key,status="pending");db.session.add(attempt);existing=oa._commit_unique_or_existing(oa.OutreachSendAttempt,{"idempotency_key":key})
         if existing is not None:return {"ok":False,"stage":"blocked","gate":{"ok":False,"reasons":["CONCURRENT_SEND_ATTEMPT_EXISTS"]},"attempt_status":existing.status}
-    payload={**oa._serialize(lead),"contact_email":address,"subject":subject,"body":body};command_payload={"recipient":address,"kind":kind,"sequence":sequence,"subject":subject,"body":body,"send_key":key};cmd=oa._enqueue_external_command(lead,"gmail_send",command_payload)
+    payload={**oa._serialize(lead),"contact_email":address,"subject":subject,"body":body};command_payload={"recipient":address,"kind":kind,"sequence":sequence,"subject":subject,"body":body,"send_key":key};
+    if attachment: command_payload["resume_sha256"]=attachment[1]
+    cmd=oa._enqueue_external_command(lead,"gmail_send",command_payload)
     if cmd.status!="pending":return {"ok":False,"stage":"blocked","gate":{"ok":False,"reasons":["EXTERNAL_COMMAND_NOT_PENDING"]},"command_status":cmd.status}
     token=oa._claim_external_command(cmd)
     if not token:return {"ok":False,"stage":"blocked","gate":{"ok":False,"reasons":["EXTERNAL_COMMAND_ALREADY_CLAIMED"]}}
     try:
-        execution=execute_outreach_send(payload,_provider_for_command(cmd.idempotency_key));completion=oa._finish_external_command(cmd.id,token,execution)
+        provider = _provider_for_command(cmd.idempotency_key, attachment[0] if attachment else None)
+        if attachment:
+            from src.hiring_resume import PORTFOLIO_URL
+            execution = execute_outreach_send(payload, provider, approved_urls=(PORTFOLIO_URL,))
+        else:
+            execution = execute_outreach_send(payload, provider)
+        completion=oa._finish_external_command(cmd.id,token,execution)
     except BaseException as exc:
         oa._finish_external_command(cmd.id,token,None,exc);attempt.status="uncertain";attempt.error="PROVIDER_EXCEPTION";attempt.updated_at=datetime.utcnow();db.session.commit();raise
     if completion.get("status")!="succeeded":

@@ -202,8 +202,11 @@ def test_draft_falls_back_deterministically_when_ai_fails(env, monkeypatch):
     assert result["ok"] is True
     assert result["fallback"] is True
     assert result["model"] == "deterministic-fallback"
-    assert "Example Roofing" in result["subject"]
-    assert "without you lifting a finger" in result["body"]
+    from src.outreach_copy import initial_email
+    approved = initial_email(x, [])
+    assert (result["subject"], result["body"]) == (approved["subject"], approved["body"])
+    assert "homeowners" in result["body"] and "unsubscribe" in result["body"]
+    assert "https://automakeai.live" in result["body"]
 
 
 def test_acceptance_pool_is_cross_industry(env,monkeypatch):
