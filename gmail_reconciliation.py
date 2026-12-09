@@ -138,7 +138,13 @@ def hardened_safe_send(lead,*,kind,sequence,subject,body):
     token=oa._claim_external_command(cmd)
     if not token:return {"ok":False,"stage":"blocked","gate":{"ok":False,"reasons":["EXTERNAL_COMMAND_ALREADY_CLAIMED"]}}
     try:
-        execution=execute_outreach_send(payload,_provider_for_command(cmd.idempotency_key, attachment[0] if attachment else None));completion=oa._finish_external_command(cmd.id,token,execution)
+        provider = _provider_for_command(cmd.idempotency_key, attachment[0] if attachment else None)
+        if attachment:
+            from src.hiring_resume import PORTFOLIO_URL
+            execution = execute_outreach_send(payload, provider, approved_urls=(PORTFOLIO_URL,))
+        else:
+            execution = execute_outreach_send(payload, provider)
+        completion=oa._finish_external_command(cmd.id,token,execution)
     except BaseException as exc:
         oa._finish_external_command(cmd.id,token,None,exc);attempt.status="uncertain";attempt.error="PROVIDER_EXCEPTION";attempt.updated_at=datetime.utcnow();db.session.commit();raise
     if completion.get("status")!="succeeded":

@@ -309,7 +309,7 @@ def test_hiring_defaults_preserved_and_pdf_attached_only_by_explicit_activation(
     assert client.get('/api/chat/email-workflows/hiring-introduction').status_code in {401,403}
     response = client.post('/api/chat/email-workflows', headers=HEADERS, json={
         'contacts':[{'email':'anna@example.com','name':'Anna Recruiter','company':'Example'}],
-        'introduction':{'purpose':'job','subject':'Custom application','body':'Hi {{first_name}}, applying at {{company}}.'}})
+        'introduction':{'purpose':'job','subject':'Custom application','body':'Hi {{first_name}}, applying at {{company}}.\nGitHub: https://github.com/jolleyleads\nPortfolio: https://automakeai.live'}})
     assert response.status_code == 200, response.json
     hire = response.json['contacts'][0]
     sales = add(client,'hvac@example.com')[0]
@@ -328,6 +328,10 @@ def test_hiring_defaults_preserved_and_pdf_attached_only_by_explicit_activation(
     assert attachment.get_content_type() == 'application/pdf'
     assert attachment.get_filename() == FILENAME and attachment.get_payload(decode=True) == pdf
     assert not list(sales_mail.iter_attachments())
+    from src.outreach_execution import validate_outreach_message
+    assert 'UNSUPPORTED_URL_IN_MESSAGE' in validate_outreach_message(
+        {'contact_email':'hvac@example.com'}, 'Subject', 'https://github.com/jolleyleads'
+    )['reasons']
 
 
 def test_hiring_with_missing_resume_blocks_before_queueing(client, monkeypatch):

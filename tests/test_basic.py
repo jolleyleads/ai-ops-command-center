@@ -21,7 +21,7 @@ def test_main_domain_opens_public_homepage():
     page = client.get('/')
     assert page.status_code == 200
     assert b'Find the right people.' in page.data
-    assert b'Book a Demo' in page.data
+    assert b'Request a Demo' in page.data
     assert b'href="/login"' in page.data
     assert b'id="demo"' in page.data
     assert b'mailto:info@automake.live' in page.data
