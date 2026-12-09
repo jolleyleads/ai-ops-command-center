@@ -23,7 +23,6 @@ def parse_directory(text):
     previous = ""
     for line in text.splitlines():
         if not line.strip():
-            pending = None
             continue
         numbered = re.match(r'^\s*\d{1,3}[.)]\s+(.+)$', line)
         if numbered:
@@ -66,7 +65,7 @@ def parse_directory(text):
         addresses = [address for address in ADDRESS.findall(line) if EMAIL_RE.fullmatch(address)]
         if addresses:
             phone = re.search(r'\b\d{3}[-.]\d{3}[-.]\d{4}\b', ADDRESS.sub('', line))
-            details = card if card and card.get('name') else {}
+            details = dict(card or {})
             contacts.extend({**details, 'email': address,
                              **({'phone': phone[0]} if details and phone else {})}
                             for address in addresses)
@@ -77,7 +76,7 @@ def parse_directory(text):
         pending = None
     unique = {}
     for row in contacts:
-        email = row.get('email', '').lower() or ('phone', re.sub(r'\D', '', row['phone']), row.get('company',''))
+        email = (row.get('email', '').lower(), re.sub(r'\D', '', row.get('phone','')), row.get('company','').casefold())
         if email not in unique or ('company' in row and 'company' not in unique[email]):
             unique[email] = row
     return list(unique.values())
@@ -91,7 +90,7 @@ def extract_contacts(raw):
     reader = PdfReader(BytesIO(raw))
     if reader.is_encrypted or len(reader.pages) > 30:
         raise ValueError('Use an unlocked PDF with 30 pages or fewer.')
-    rows = parse_directory('\n\n'.join(page.extract_text(extraction_mode='layout') for page in reader.pages))
+    rows = parse_directory('\n\n'.join((page.extract_text(extraction_mode='layout') or '') for page in reader.pages))
     if not rows:
         raise ValueError('No readable email addresses or phone numbers found. Paste your leads if the PDF is a scan.')
     if len(rows) > MAX_CONTACTS:
