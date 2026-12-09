@@ -13,6 +13,7 @@ from campaign_jobs import CampaignExecutionJob, enqueue_execution, _view
 from workspace_security import OWNER, current_workspace, owns, claim, scope
 from src.outreach_execution import EMAIL_RE
 from src.lead_pdf_import import MAX_PDF_BYTES, extract_contacts
+from src import hiring_resume
 
 _active = ContextVar('provided_email_send', default=None)
 POLICY = 'user-provided-email-v1'
@@ -43,6 +44,42 @@ class ImportedIntroduction(db.Model):
     subject = db.Column(db.String(200), nullable=False)
     body = db.Column(db.Text, nullable=False)
     purpose = db.Column(db.String(32), nullable=False)
+
+
+def _imported_for_lead(lead):
+    row = EmailWorkflowContact.query.filter_by(workspace_id=OWNER, lead_id=lead.id,
+                                               email=oa.normalize_email(lead.contact_email)).first()
+    return db.session.get(ImportedIntroduction, row.id) if row else None
+
+
+def authorized_custom_intro(lead):
+    return bool(permitted(lead, "initial") and _imported_for_lead(lead))
+
+
+def is_hiring(lead):
+    saved = _imported_for_lead(lead)
+    return bool(saved and saved.purpose == "job")
+
+
+def initial_hiring_attachment(lead):
+    grant = _active.get()
+    if not grant or not permitted(lead, "initial"):
+        return None
+    job = _binding(lead, grant[2])
+    selection = next((item for item in _json(job.payload_json).get("recipients", [])
+                      if item.get("lead_id") == lead.id), {})
+    configured = hiring_resume.resume()
+    if not configured or selection.get("resume_sha") != configured[1]:
+        return None
+    return configured
+
+
+@app.get('/api/chat/email-workflows/hiring-introduction')
+def hiring_introduction():
+    if not _owner():
+        return jsonify(ok=False, error='Sign in first.'), 403
+    return jsonify(ok=True, introduction=hiring_resume.introduction(),
+                   attachment=hiring_resume.FILENAME if hiring_resume.resume() else None)
 
 
 def imported_draft(row, lead):
@@ -301,8 +338,10 @@ def preview_email_workflow(contact_id):
         return jsonify(ok=False, error='Email contact not found.'), 404
     from src.outreach_copy import approved_initial
     lead = db.session.get(oa.OutreachLead, row.lead_id)
-    return jsonify(ok=True, preview={'recipient': row.email, **imported_draft(row, lead),
-                                    'attachment': 'None — website link included'})
+    attachment = 'None — website link included'
+    if lead and is_hiring(lead):
+        attachment = hiring_resume.FILENAME if hiring_resume.resume() else 'Required résumé is not configured; sending is blocked'
+    return jsonify(ok=True, preview={'recipient': row.email, **imported_draft(row, lead), 'attachment': attachment})
 
 
 @app.post('/api/chat/email-workflows/activate')
@@ -325,8 +364,21 @@ def activate_email_workflows():
             return jsonify(_view(jobs[0])), 202
         return jsonify(ok=False, error='The selected contacts are already active, stopped, or need review.'), 409
     offer = str(data.get('offer') or 'Inquiry follow-up and appointment scheduling automation')[:1200]
-    recipients = [{'id': row.id, 'email': row.email, 'lead_id': row.lead_id} for row in selected]
-    binding = json.dumps([OWNER, sorted((row.id, row.last_job_id or '') for row in selected), offer])
+    recipients = []
+    for row in selected:
+        item = {'id': row.id, 'email': row.email, 'lead_id': row.lead_id}
+        intro = db.session.get(ImportedIntroduction, row.id)
+        if intro and intro.purpose == 'job':
+            configured = hiring_resume.resume()
+            if not configured:
+                return jsonify(ok=False, error='Hiring résumé not configured. No emails queued.'), 409
+            item['resume_sha'] = configured[1]
+        recipients.append(item)
+    binding_fields = [OWNER, sorted((row.id, row.last_job_id or '') for row in selected), offer]
+    attachment_versions = sorted((item['id'], item['resume_sha']) for item in recipients if 'resume_sha' in item)
+    if attachment_versions:
+        binding_fields.append(attachment_versions)
+    binding = json.dumps(binding_fields)
     key = 'provided-email:'+hashlib.sha256(binding.encode()).hexdigest()
     response = app.make_response(enqueue_execution('campaign', {'_provided_email_policy': POLICY, '_selected_workspace': OWNER,
         'recipients': recipients, 'offer': offer, 'target_customer': 'Email workflows', 'target_count': len(recipients)}, key))
