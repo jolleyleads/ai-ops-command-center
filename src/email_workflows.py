@@ -38,6 +38,27 @@ class EmailWorkflowContactDetails(db.Model):
     company = db.Column(db.String(300), default='')
 
 
+class ImportedIntroduction(db.Model):
+    contact_id = db.Column(db.String(64), primary_key=True)
+    subject = db.Column(db.String(200), nullable=False)
+    body = db.Column(db.Text, nullable=False)
+    purpose = db.Column(db.String(32), nullable=False)
+
+
+def imported_draft(row, lead):
+    from src.outreach_copy import approved_initial
+    saved = db.session.get(ImportedIntroduction, row.id)
+    if not saved:
+        return approved_initial(lead, oa._server_qualification_inputs(lead)[2])
+    values = {'company': lead.company or 'your company',
+              'first_name': (lead.contact_name or 'there').split()[0]}
+    def render(value):
+        for key, replacement in values.items():
+            value = value.replace('{{'+key+'}}', replacement)
+        return value
+    return {'subject': render(saved.subject), 'body': render(saved.body)}
+
+
 class ImportedPhoneContact(db.Model):
     id = db.Column(db.String(64), primary_key=True)
     workspace_id = db.Column(db.String(96), nullable=False, index=True)
@@ -195,6 +216,14 @@ def email_workflow_contacts():
         supplied = [{'email': email} for email in data['emails']]
     if not isinstance(supplied, list) or not 1 <= len(supplied) <= 100:
         return jsonify(ok=False, error='Add between 1 and 100 contacts at a time.'), 400
+    intro = data.get('introduction')
+    if intro is not None:
+        if (not isinstance(intro, dict) or intro.get('purpose') not in {'job','partner','custom'}
+                or not isinstance(intro.get('subject'), str) or not isinstance(intro.get('body'), str)
+                or not 1 <= len(intro['subject'].strip()) <= 200
+                or not 1 <= len(intro['body'].strip()) <= 10000
+                or '\r' in intro['subject'] or '\n' in intro['subject']):
+            return jsonify(ok=False, error='Enter a valid introduction subject and message.'), 400
     contacts = {}
     phones = {}
     fields = {'email': 254, 'name': 300, 'phone': 80, 'company': 300}
@@ -248,6 +277,9 @@ def email_workflow_contacts():
                     if entry.get('source') == 'user_provided_email' and not entry.get('phone'):
                         entry['phone'] = details['phone']
                 lead.evidence_json = json.dumps(evidence)
+            if intro and not row.last_job_id and contact_view(row)['status'] == 'idle':
+                db.session.merge(ImportedIntroduction(contact_id=row.id, subject=intro['subject'].strip(),
+                    body=intro['body'].strip(), purpose=intro['purpose']))
             db.session.commit()
             rows.append(contact_view(row))
     for key, details in phones.items():
@@ -269,7 +301,7 @@ def preview_email_workflow(contact_id):
         return jsonify(ok=False, error='Email contact not found.'), 404
     from src.outreach_copy import approved_initial
     lead = db.session.get(oa.OutreachLead, row.lead_id)
-    return jsonify(ok=True, preview={'recipient': row.email, **approved_initial(lead, oa._server_qualification_inputs(lead)[2]),
+    return jsonify(ok=True, preview={'recipient': row.email, **imported_draft(row, lead),
                                     'attachment': 'None — website link included'})
 
 
@@ -336,7 +368,7 @@ def run_email_workflows(data, job_id):
                         result['reason'] = 'A workflow has already sent to this address.' if result['status'] == 'active' else 'An earlier send attempt requires review before another email can be sent.'
                     else:
                         oa.gmail_access_token()
-                        draft = approved_initial(lead, oa._server_qualification_inputs(lead)[2])
+                        draft = imported_draft(row, lead)
                         lead.subject, lead.body = draft['subject'], draft['body']; db.session.commit()
                         with authorize(lead, job_id) as allowed:
                             if not allowed:
