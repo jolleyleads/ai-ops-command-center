@@ -76,6 +76,10 @@ from workspace_security import current_workspace, OWNER
 register_invoice_provisioning(app, db,
     owner_session=lambda: _operator_session_authorized() and current_workspace() == OWNER,
     csrf_token=_csrf_token, csrf_ok=_csrf_ok)
+from src.job_apply import register_job_apply
+register_job_apply(app, db,
+    owner_session=lambda: _operator_session_authorized() and current_workspace() == OWNER,
+    csrf_token=_csrf_token, csrf_ok=_csrf_ok)
 with app.app_context():
     db.create_all()
 
