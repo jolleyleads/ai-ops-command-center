@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Call a business | AutoMake AI</title>
+<link rel="stylesheet" href="/static/call-business.css">
+<script defer src="/static/call-business.js"></script>
+</head>
+<body>
+<main>
+<a href="/chat-operator">← Back to AutoMake AI</a>
+<h1>Call a business</h1>
+<p>Check the number and prep what you want to say. AutoMake does not dial or record the call.</p>
+<form id="call-form">
+<label for="business">Business <span>(optional)</span></label>
+<input id="business" maxlength="120" autocomplete="organization">
+<label for="phone">Phone number</label>
+<input id="phone" type="tel" inputmode="tel" maxlength="40" required placeholder="757-555-0123">
+<label for="question">What do you want to ask?</label>
+<textarea id="question" maxlength="600" rows="3" required placeholder="Are you still hiring for this role?"></textarea>
+<button type="submit">Review call</button>
+<p id="error" role="alert" hidden></p>
+</form>
+<section id="review" hidden aria-labelledby="review-title">
+<h2 id="review-title" tabindex="-1">Ready to call</h2>
+<p id="recipient"></p>
+<label for="script">What to say</label>
+<textarea id="script" rows="4" readonly></textarea>
+<a id="dial" class="button">Open phone dialer</a>
+<p>Your phone app handles the call. You decide whether to dial.</p>
+</section>
+</main>
+</body>
+</html>
