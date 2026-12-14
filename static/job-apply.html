@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>AutoMake | Job applications</title><link rel="stylesheet" href="/static/job-apply.css">
+<main>
+<a href="/chat-operator">← AutoMake workspace</a><p class="eyebrow">AUTOMAKE / EMPLOYMENT</p>
+<h1>Job applications</h1><p>Draft answers from your experience. Review them, then submit on the employer’s site.</p>
+<p id="notice" role="status">Checking workspace access…</p>
+<p id="signin" hidden><a href="/login" target="_blank" rel="noopener">Sign in to AutoMake</a>, then return here and <button type="button" id="recheck">Check access</button>.</p>
+<form id="job" hidden>
+<fieldset><legend>1. Set up the job</legend>
+<div class="row"><label>Job title<input id="title" required maxlength="180"></label><label>Employer<input id="company" required maxlength="180"></label></div>
+<label>Public job link (optional)<input id="url" type="url" maxlength="1500" placeholder="https://"></label></fieldset>
+<fieldset><legend>2. Add the employer’s questions</legend>
+<label>One question per line, up to 12<textarea id="questions" required rows="5" maxlength="8500" placeholder="Tell us about a workflow you built."></textarea></label>
+<label>Extra professional experience (optional)<textarea id="facts" rows="3" maxlength="4500" placeholder="Add only accurate work or project details you want the AI to use."></textarea></label>
+<p id="resume"></p><p class="small">Only add professional information. Don’t enter passwords, identification numbers, private references, or screening answers here.</p>
+<button type="submit" id="activate">Activate answer workflow</button></fieldset>
+</form>
+<section id="review" hidden><h2>3. Review your answers</h2><p>Copy each answer you approve into the employer’s form. This page doesn’t submit it.</p><div id="drafts"></div></section>
+<section id="tracker" hidden><h2>Application tracker</h2><p>Mark a job as applied only after you submit it on the employer’s site.</p><ul id="jobs"></ul></section>
+</main>
+<script src="/static/job-apply.js" defer></script>
+</html>
