@@ -4,7 +4,7 @@ const el = id => document.getElementById(id);
 const form = el('editor'), inputs = form.elements, items = el('items');
 const money = cents => new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'}).format(cents / 100);
 const keys = ['business_name','customer_name','customer_email','issue_date','due_date','discount','tax_rate','shipping','notes','payment_instructions'];
-let csrf = '', current = null, busy = false, dirty = false;
+let csrf = '', current = null, busy = false, dirty = false, checkoutMode = null;
 function report(message, error = false) {
   el('status').textContent = message; el('status').dataset.error = String(error);
 }
@@ -70,7 +70,24 @@ function render() {
   put('p-note',d.notes); el('p-note-block').hidden = !d.notes;
   put('p-payment',d.payment_instructions); el('p-payment-block').hidden = !d.payment_instructions;
   el('fields').disabled = busy || !editable; el('save').hidden = !editable; el('issue').hidden = !editable;
-  el('paid').hidden = state !== 'unpaid'; el('void').hidden = state !== 'unpaid';
+  el('paid').hidden = state !== 'unpaid' || !!current?.checkout_started;
+  el('void').hidden = state !== 'unpaid' || !!current?.checkout_started;
+  const payUrl = current?.checkout_path && /^\/pay\/invoice\/[A-Za-z0-9_-]{32}$/.test(current.checkout_path)
+    ? new URL(current.checkout_path, window.location.origin).href : '';
+  el('checkout').hidden = state !== 'unpaid' && !(state === 'paid' && payUrl);
+  el('checkout-help').textContent = payUrl
+    ? (checkoutMode === 'sandbox' ? 'Test checkout only. It does not accept real payments.' : checkoutMode === 'production' ? 'Share only with your customer. Payment happens on the AutoMake invoice page.' : 'View-only until online payments are enabled. Share only with your customer.')
+    : checkoutMode
+      ? (current?.checkout_started ? 'Square hasn’t confirmed a link yet. Retry to check the same request.' : 'Create an AutoMake link for the exact invoice total. Nothing is sent automatically.')
+      : 'Online payments are off. You can copy a view-only invoice link or use a PDF.';
+  el('create-link').textContent = checkoutMode ? 'Create payment link' : 'Create invoice link';
+  el('create-link').hidden = state !== 'unpaid' || !!payUrl;
+  el('copy-link').textContent = checkoutMode ? 'Copy payment link' : 'Copy invoice link';
+  el('copy-link').hidden = !payUrl;
+  el('check-paid').hidden = state !== 'unpaid' || !payUrl || !checkoutMode || !current?.checkout_started;
+  el('open-link').hidden = !payUrl;
+  if (payUrl) el('open-link').href = payUrl; else el('open-link').removeAttribute('href');
+  for (const id of ['create-link','copy-link','check-paid']) el(id).disabled = busy;
   for (const key of ['save','issue','paid','void','new']) el(key).disabled = busy;
   el('add').disabled = items.children.length >= 25;
   for (const row of items.children) row.querySelector('button').disabled = items.children.length === 1;
@@ -84,12 +101,12 @@ function render() {
       '', 'Subtotal: '+money(d.subtotal_cents), 'Discount: '+money(d.discount_cents),
       'Tax: '+money(d.tax_cents), 'Shipping: '+money(d.shipping_cents),
       'Total (USD): '+money(d.total_cents), d.due_date && 'Due: '+d.due_date,
-      'Status: '+state,'',d.notes,d.payment_instructions].filter(x => x !== false).join('\r\n');
+      'Status: '+state, state === 'unpaid' && payUrl ? (current.checkout_mode === 'production' ? 'Pay online: ' : 'View invoice: ')+payUrl : '', '',d.notes,d.payment_instructions].filter(x => x !== false).join('\r\n');
     mail.href = 'mailto:'+encodeURIComponent(d.customer_email)+'?subject='+encodeURIComponent('Invoice '+d.number+' from '+d.business_name)+'&body='+encodeURIComponent(body);
   }
 }
 function fill(invoice) {
-  current = invoice; dirty = false; form.reset(); items.replaceChildren();
+  current = invoice; dirty = false; form.reset(); items.replaceChildren(); el('link-fallback').hidden = true;
   if (invoice) keys.forEach(key => { inputs[key].value = invoice[key]; });
   else {
     const now = new Date(), local = new Date(now.valueOf()-now.getTimezoneOffset()*60000);
@@ -99,7 +116,7 @@ function fill(invoice) {
   el('editor-title').textContent = invoice?.number || 'New invoice'; render();
 }
 async function loadList() {
-  const data = await api(); csrf = data.csrf_token;
+  const data = await api(); csrf = data.csrf_token; checkoutMode = data.checkout_mode;
   const list = el('saved'); list.replaceChildren();
   for (const d of data.invoices) {
     const li = node('li'), button = node('button',d.customer_name+' · '+money(d.total_cents)+' · '+d.state+' · '+d.number);
@@ -141,6 +158,36 @@ el('issue').onclick = () => {
   run(async () => { if (!current || dirty) await saveDraft(data); await transition('unpaid'); report('Invoice issued. Save a PDF or open an email draft to share it.'); await loadList(); });
 };
 el('print').onclick = () => window.print();
+el('create-link').onclick = () => run(async () => {
+  try {
+    const result = await api('/'+current.id+'/checkout','POST',{});
+    fill(result.invoice);
+    report(checkoutMode ? 'Payment link ready. Tap Copy payment link to share it.' : 'View-only link ready. Tap Copy invoice link to share it.');
+  } catch (error) {
+    // A timeout may have started an idempotent Square request; reload the record before showing manual actions.
+    fill((await api('/'+current.id)).invoice);
+    throw error;
+  }
+});
+el('copy-link').onclick = async () => {
+  const url = el('open-link').href;
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    report(checkoutMode ? 'Payment link copied.' : 'Invoice link copied.');
+  } catch {
+    el('link-fallback').hidden = false;
+    const field = el('link-text'); field.value = url; field.focus(); field.select(); field.setSelectionRange(0,url.length);
+    report('Select Copy to copy the invoice link.');
+  }
+};
+el('check-paid').onclick = () => run(async () => {
+  const result = await api('/'+current.id+'/checkout/check','POST',{});
+  fill(result.invoice);
+  report(result.invoice.state === 'paid' ? 'Square confirmed payment.' : result.sandbox_payment
+    ? 'Square confirmed a test payment. No real funds received.' : 'No completed matching payment in Square yet.');
+  await loadList();
+});
 el('paid').onclick = () => { if (window.confirm('Confirm you already received payment for this invoice.'))
   run(async () => { await transition('paid'); report('Marked paid. No payment was collected.'); await loadList(); }); };
 el('void').onclick = () => { if (window.confirm('Void this unpaid invoice? This cannot be undone.'))

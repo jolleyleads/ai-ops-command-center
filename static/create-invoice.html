@@ -7,7 +7,7 @@
 <script defer src="/static/create-invoice.js"></script>
 </head>
 <body><main>
-<header class="screen"><a href="/chat-operator">← Back to AutoMake AI</a><h1>Create Invoice</h1><p>Bill a customer, review the total, and share the invoice when it’s ready.</p></header>
+<header class="screen"><a href="/chat-operator">← Back to AutoMake AI</a><p class="eyebrow">INVOICING</p><h1>Create Invoice</h1><p>Build the invoice, preview it, then share a link your customer can pay.</p></header>
 <p id="status" class="screen" role="status">Loading your invoices…</p>
 <div id="workspace" class="layout" hidden>
 <div class="screen">
@@ -35,6 +35,15 @@
 <a id="mail" class="button secondary" hidden>Open email draft</a>
 <button id="paid" type="button" class="secondary" hidden>Mark paid</button>
 <button id="void" type="button" class="secondary" hidden>Void invoice</button></div>
+<div id="checkout" class="checkout-panel" hidden>
+<h3>Online payment</h3>
+<p id="checkout-help"></p>
+<div class="actions"><button id="create-link" type="button">Create payment link</button>
+<button id="copy-link" type="button">Copy payment link</button>
+<button id="check-paid" type="button" class="secondary">Check payment</button>
+<a id="open-link" class="button secondary" rel="noreferrer" target="_blank">Open payment page</a></div>
+<label id="link-fallback" hidden>Payment link <input id="link-text" readonly></label>
+</div>
 </form>
 <section aria-labelledby="saved-title"><div class="section-head"><h2 id="saved-title">Saved invoices</h2><button id="new" class="secondary" type="button">+ New</button></div><ul id="saved"></ul></section>
 </div>
