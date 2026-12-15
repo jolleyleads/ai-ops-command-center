@@ -77,82 +77,6 @@ if (typeof document !== 'undefined') {
     get('lead-count').textContent = matches + ' of ' + contacts.length + ' contacts';
   }
   filter.addEventListener('input', renderPicker);
-  const fileInput = get('recording-file');
-  const player = get('recording-player');
-  const audio = get('recording-audio');
-  const recordingStatus = get('recording-status');
-  let recordingUrl = '';
-
-  function recordingStorage(id, operation, file) {
-    return new Promise((resolve, reject) => {
-      const open = window.indexedDB.open('automake-prospect-recordings', 1);
-      open.onupgradeneeded = () => open.result.createObjectStore('recordings');
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const db = open.result;
-        const tx = db.transaction('recordings', operation === 'get' ? 'readonly' : 'readwrite');
-        const store = tx.objectStore('recordings');
-        const request = operation === 'get' ? store.get(id) :
-          operation === 'put' ? store.put(file, id) : store.delete(id);
-        tx.oncomplete = () => { db.close(); resolve(request.result); };
-        tx.onabort = tx.onerror = () => { db.close(); reject(tx.error); };
-      };
-    });
-  }
-  function showRecording(file) {
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
-    if (recordingUrl) URL.revokeObjectURL(recordingUrl);
-    recordingUrl = file ? URL.createObjectURL(file) : '';
-    if (file) audio.src = recordingUrl;
-    get('recording-name').textContent = file?.name || '';
-    player.hidden = !file;
-  }
-  async function loadRecording(item, version) {
-    showRecording(null);
-    fileInput.value = '';
-    recordingStatus.textContent = '';
-    if (!item) return;
-    try {
-      const file = await recordingStorage(item.id, 'get');
-      if (version === selectionVersion) showRecording(file);
-    } catch {
-      if (version === selectionVersion) recordingStatus.textContent = 'This browser couldn’t open local recording storage.';
-    }
-  }
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files[0];
-    fileInput.value = '';
-    if (!selected || !file) return;
-    if (!/\.(m4a|mp3|wav|ogg|webm|aac)$/i.test(file.name) || !file.size || file.size > 25 * 1024 * 1024) {
-      recordingStatus.textContent = 'Choose a supported audio file up to 25 MB.';
-      return;
-    }
-    if (recordingUrl && !window.confirm('Replace the recording saved in this browser for this prospect?')) return;
-    const version = selectionVersion;
-    try {
-      await recordingStorage(selected.id, 'put', file);
-      if (version !== selectionVersion) return;
-      showRecording(file);
-      recordingStatus.textContent = 'Recording saved in this browser.';
-    } catch {
-      if (version === selectionVersion) recordingStatus.textContent = 'Couldn’t save here. Your original audio file is unchanged.';
-    }
-  });
-  get('remove-recording').addEventListener('click', async () => {
-    if (!selected || !window.confirm('Remove this browser’s copy? Your original file will stay in Files.')) return;
-    const version = selectionVersion;
-    try {
-      await recordingStorage(selected.id, 'delete');
-      if (version !== selectionVersion) return;
-      showRecording(null);
-      recordingStatus.textContent = 'Recording removed from this browser.';
-    } catch {
-      if (version === selectionVersion) recordingStatus.textContent = 'Couldn’t remove this copy. Try again.';
-    }
-  });
-
   function notesPath(item) {
     return '/api/operator/call-contacts/' + encodeURIComponent(item.id) + '/notes';
   }
@@ -189,7 +113,6 @@ if (typeof document !== 'undefined') {
     const version = ++selectionVersion;
     selected = picker.value === '' ? null : contacts[Number(picker.value)];
     prospect.hidden = !selected;
-    loadRecording(selected, version);
     phone.value = selected?.phone || '';
     business.value = selected?.company || '';
     savedText = notes.value = '';
