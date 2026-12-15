@@ -1,12 +1,30 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: #f5f7fa; color: #171923; font: 16px/1.5 system-ui,sans-serif; }
-main { max-width: 42rem; margin: 0 auto; padding: 2rem 1rem; }
+main { max-width: 65rem; margin: 0 auto; padding: 2rem 1rem; }
 a { color: #174eb4; }
 h1 { margin-bottom: .25rem; }
 form,section { margin-top: 1.25rem; padding: 1.15rem; background: white; border: 1px solid #dce1ea; border-radius: 12px; }
 label { display: block; font-weight: 650; }
 label span { font-weight: 400; }
-input,textarea { width: 100%; padding: .7rem; margin: .35rem 0 .85rem; border: 1px solid #79889c; border-radius: 6px; font: inherit; }
+input,textarea,select { width: 100%; padding: .7rem; margin: .35rem 0 .85rem; border: 1px solid #79889c; border-radius: 6px; font: inherit; }
 button,.button { display: inline-block; padding: .7rem 1rem; border: 0; border-radius: 6px; background: #174eb4; color: white; font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; }
 #error { color: #a31d1d; }
 h2 { margin-top: 0; }
+.call-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); gap: 1rem; align-items: start; }
+.prospect-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin: 0 0 1rem; }
+.prospect-fields div { min-width: 0; background: #f5f7fa; border-radius: 8px; padding: .55rem .7rem; }
+dt, #notes-status, #lead-count { font-size: .875rem; color: #444c5e; }
+dd { margin: 0; overflow-wrap: anywhere; }
+#notes-status { margin: .35rem 0 0; }
+#notes-status:empty { display: none; }
+button.secondary { background: #e9effb; color: #174484; }
+button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 700px) { .call-layout { grid-template-columns: 1fr; gap: 0; } }
+@media (max-width: 400px) { .prospect-fields { grid-template-columns: 1fr; } }
+[hidden] { display: none !important; }
+
+#recordings { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid #dce1ea; }
+#recordings summary { cursor: pointer; font-weight: 650; }
+#recordings audio { display: block; width: 100%; margin-bottom: .7rem; }
+#recording-name { overflow-wrap: anywhere; }
+.recording-help { color: #444c5e; font-size: .875rem; }
