@@ -1,16 +1,22 @@
 """Owner-only USD invoices, independent of customer payment and provisioning."""
 from datetime import date, datetime, timezone
-from hashlib import sha256
-from hmac import compare_digest
 import re
 from uuid import uuid4
 from secrets import token_urlsafe
 
 from flask import jsonify, request, render_template, url_for
+from sqlalchemy import update
+from sqlalchemy.exc import SQLAlchemyError
 
 from src import square_invoice_checkout as square
 
 ROOT = "/api/operator/invoices"
+
+
+def payment_database_supported(db):
+    # Owner state transitions and reconciliation lock the invoice row. SQLite
+    # silently ignores FOR UPDATE; never expose a payment form on that backend.
+    return db.session.get_bind().dialect.name == "postgresql"
 
 
 def normalize_invoice(data):
@@ -94,6 +100,10 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
         attempted_at = db.Column(db.DateTime)
         test_paid = db.Column(db.Boolean, nullable=False, default=False)
 
+    def payment_config():
+        cfg = square.config()
+        return cfg if cfg and payment_database_supported(db) else None
+
     def error(message, status):
         return jsonify(error=message), status
 
@@ -119,7 +129,7 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
         if request.path.startswith("/pay/invoice/"):
             response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
             base = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none';"
-            cfg = square.config()
+            cfg = payment_config()
             response.headers["Content-Security-Policy"] = (
                 f"{base} script-src 'self' {cfg.cdn}; frame-src {cfg.cdn}; "
                 f"connect-src 'self' {cfg.cdn} {cfg.pci} https://o160250.ingest.sentry.io; "
@@ -130,11 +140,12 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
 
     def serialize(row):
         checkout = db.session.get(InvoiceCheckout, row.id)
+        cfg = payment_config()
         path = (url_for("public_service_invoice", token=checkout.public_token)
                 if checkout else None)
         return dict(id=row.id, number=row.number, state=row.state, checkout_path=path,
                     checkout_started=bool(checkout and checkout.attempt_id),
-                    checkout_mode=(square.config().mode if square.config() else None),
+                    checkout_mode=cfg.mode if cfg else None,
                     **row.details)
 
     def save(row, data, create=False):
@@ -151,7 +162,7 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
     def owner_invoice_index():
         if request.method == "GET":
             rows = OwnerInvoice.query.order_by(OwnerInvoice.created.desc(), OwnerInvoice.id.desc()).limit(250).all()
-            cfg = square.config()
+            cfg = payment_config()
             return jsonify(csrf_token=csrf_token(), checkout_mode=cfg.mode if cfg else None, invoices=[
                 dict(id=r.id, number=r.number, state=r.state, customer_name=r.details["customer_name"],
                      total_cents=r.details["total_cents"]) for r in rows])
@@ -246,7 +257,7 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
         share = db.session.get(InvoiceCheckout, invoice_id)
         if not row or not share:
             return error("Invoice link not found.", 404)
-        cfg = square.config()
+        cfg = payment_config()
         if row.state == "unpaid" and share.attempt_id:
             if not merchant_matches(cfg, share) or not share.payment_id:
                 return error("An attempt needs review in the Square dashboard. Do not ask the customer to pay again.", 409)
@@ -263,7 +274,7 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
         row, share = get_shared(token)
         if not row:
             return error("Invoice link not found.", 404)
-        d, cfg = row.details, square.config()
+        d, cfg = row.details, payment_config()
         eligible = row.state == "unpaid" and merchant_matches(cfg, share) and 100 <= d["total_cents"] <= 5000000
         return render_template("service_invoice_checkout.html", number=row.number, status=row.state,
                                business=d["business_name"], due=d["due_date"], items=d["items"],
@@ -291,33 +302,42 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
             return jsonify(payment_status="paid")
         if share.test_paid:
             return jsonify(payment_status="test_paid")
-        cfg, cents = square.config(), row.details["total_cents"]
+        cfg, cents = payment_config(), row.details["total_cents"]
         if not merchant_matches(cfg, share) or not 100 <= cents <= 5000000:
             return error("Online payment is unavailable. Contact the invoice sender.", 503)
 
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        digest = sha256(source.encode()).hexdigest()
+        # No replay after a submission, including after a crash or timeout. An
+        # actor must reconcile an unknown result rather than risk a second charge.
         if share.attempt_id:
-            if (share.payment_id or not compare_digest(share.token_digest, digest)
-                    or (now - share.attempted_at).total_seconds() > 900):
-                return error("A payment is already being checked. Do not pay again; contact the invoice sender.", 409)
-        else:
-            if share.attempts >= 8:
-                return error("Too many attempts. Contact the invoice sender.", 429)
-            share.attempt_id, share.token_digest = uuid4().hex, digest
-            share.attempts += 1
-            share.attempted_at, share.mode, share.location = now, cfg.mode, cfg.location
-            db.session.commit()  # Persist idempotency before any processor call.
-            row, share = get_shared(token, lock=True)
-            if not row or not share or not share.attempt_id or not compare_digest(share.token_digest, digest):
-                return error("Payment state changed. Contact the invoice sender.", 409)
-            if row.state == "paid" or share.test_paid:
-                return jsonify(payment_status="paid" if row.state == "paid" else "test_paid")
-            if share.payment_id:
-                return jsonify(payment_status="pending"), 202
+            return error("A payment is already being checked. Do not pay again; contact the invoice sender.", 409)
+        if share.attempts >= 8:
+            return error("Too many attempts. Contact the invoice sender.", 429)
+        key, invoice_id, invoice_number = uuid4().hex, row.id, row.number
         try:
-            return store_result(row, share, cfg, square.create(cfg, key=share.attempt_id, source=source,
-                                                                 invoice_id=row.id, invoice_number=row.number,
+            claim = db.session.execute(
+                update(InvoiceCheckout)
+                .where(InvoiceCheckout.invoice_id == invoice_id,
+                       InvoiceCheckout.attempt_id.is_(None), InvoiceCheckout.payment_id.is_(None),
+                       InvoiceCheckout.test_paid.is_(False), InvoiceCheckout.attempts < 8)
+                .values(attempt_id=key, attempts=InvoiceCheckout.attempts + 1,
+                        attempted_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                        mode=cfg.mode, location=cfg.location)
+                .execution_options(synchronize_session=False)
+            )
+            if claim.rowcount != 1:
+                db.session.rollback()
+                return error("Payment state changed. Do not pay again; contact the invoice sender.", 409)
+            db.session.commit()  # No processor request unless this claim is durable.
+        except SQLAlchemyError:
+            db.session.rollback()
+            return error("Payment could not be started. Contact the invoice sender.", 503)
+
+        row, share = get_shared(token, lock=True)
+        if not row or not share or share.attempt_id != key or row.state != "unpaid":
+            return error("Payment state changed. Contact the invoice sender.", 409)
+        try:
+            return store_result(row, share, cfg, square.create(cfg, key=key, source=source,
+                                                                 invoice_id=invoice_id, invoice_number=invoice_number,
                                                                  cents=cents))
         except square.SquareDeclined:
             share.attempt_id = share.token_digest = None
