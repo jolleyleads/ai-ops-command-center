@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Click to Call | AutoMake AI</title>
-<link rel="stylesheet" href="/static/call-business.css">
-<script defer src="/static/call-business.js"></script>
+<link rel="stylesheet" href="/static/call-business.css?v=lead-search-1">
+<script defer src="/static/call-business.js?v=lead-search-1"></script>
 </head>
 <body>
 <main>
@@ -17,17 +17,16 @@
 <h2 id="directory-title">Imported leads</h2>
 <p id="directory-status" role="status">Loading your imported leads…</p>
 <div id="directory" hidden>
-<label for="lead-filter">Find a lead</label>
-<input id="lead-filter" type="search" autocomplete="off" placeholder="Name, company, phone or email">
-<label for="lead-picker">Contact</label>
-<select id="lead-picker" aria-describedby="lead-count"></select>
+<label for="lead-filter">Find Leads</label>
+<input id="lead-filter" type="search" autocomplete="off" placeholder="Name, company, phone or email" aria-controls="lead-results" aria-describedby="lead-count">
 <p id="lead-count" role="status"></p>
+<ul id="lead-results" aria-label="Matching imported leads" hidden></ul>
 
 </div>
 </section>
 <div class="terminal">
 <section id="prospect" hidden aria-labelledby="prospect-title">
-<h2 id="prospect-title">Prospect terminal</h2>
+<h2 id="prospect-title" tabindex="-1">Prospect terminal</h2>
 <dl class="prospect-fields">
 <div><dt>Name</dt><dd id="prospect-name"></dd></div>
 <div><dt>Company</dt><dd id="prospect-company"></dd></div>
