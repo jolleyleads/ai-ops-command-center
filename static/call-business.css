@@ -23,8 +23,3 @@ button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 400px) { .prospect-fields { grid-template-columns: 1fr; } }
 [hidden] { display: none !important; }
 
-#recordings { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid #dce1ea; }
-#recordings summary { cursor: pointer; font-weight: 650; }
-#recordings audio { display: block; width: 100%; margin-bottom: .7rem; }
-#recording-name { overflow-wrap: anywhere; }
-.recording-help { color: #444c5e; font-size: .875rem; }
