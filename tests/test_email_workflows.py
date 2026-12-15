@@ -344,3 +344,46 @@ def test_hiring_with_missing_resume_blocks_before_queueing(client, monkeypatch):
     result = activate(client,[response.json['contacts'][0]['id']])
     assert result.status_code == 409 and 'No emails queued' in result.json['error']
     assert jobs.CampaignExecutionJob.query.count()==0
+
+
+def test_call_contacts_directory_is_owner_only_and_combines_imports(client, monkeypatch):
+    monkeypatch.setattr(oa, '_gmail_send', lambda *a: pytest.fail('Directory sent mail'))
+    contacts = [
+        {'email': 'recruiter@example.com', 'name': 'Pat Example', 'company': 'Hiring Co', 'phone': '(757) 555-0108'},
+        {'phone': '+1 757 555 0108', 'name': 'Pat Example', 'company': 'Hiring Co'},
+        {'phone': '757-555-0111', 'company': 'Phone Only'},
+        {'email': 'emailonly@example.com', 'company': 'Email Only'},
+    ]
+    result = client.post('/api/chat/email-workflows', headers=HEADERS, json={
+        'contacts': contacts, 'introduction': {'purpose': 'job', 'subject': 'Automation', 'body': 'Hello'}
+    })
+    assert result.status_code == 200, result.json
+    db.session.add(desk.ImportedPhoneContact(id='other', workspace_id='other-workspace',
+                                            company='Another workspace', phone='757-555-0199'))
+    db.session.commit()
+    url = '/api/operator/call-contacts'
+    assert client.get(url).status_code == 401
+    with client.session_transaction() as sess:
+        sess['operator_auth'] = oa._session_proof()
+    found = client.get(url)
+    assert found.status_code == 200
+    assert 'no-store' in found.headers['Cache-Control']
+    rows = {row['company']: row for row in found.json['contacts']}
+    assert set(rows) == {'Hiring Co', 'Phone Only', 'Email Only'}
+    assert len(found.json['contacts']) == 3
+    assert {k: v for k, v in rows['Hiring Co'].items() if k != 'id'} == dict(name='Pat Example', company='Hiring Co', phone='(757) 555-0108',
+                                     email='recruiter@example.com', purpose='automation')
+    assert rows['Phone Only']['email'] == '' and rows['Email Only']['phone'] == ''
+    assert jobs.CampaignExecutionJob.query.count() == 0
+    note_url = url + '/' + rows['Hiring Co']['id'] + '/notes'
+    assert client.get(note_url).json['notes'] == ''
+    assert client.put(note_url, json={'notes': 'Call next Tuesday'}).status_code == 403
+    token = found.json['csrf_token']
+    assert client.put(note_url, headers={'X-CSRF-Token': token},
+                      json={'notes': 'Call next Tuesday'}).status_code == 200
+    assert client.get(note_url).json['notes'] == 'Call next Tuesday'
+    other = url + '/' + rows['Phone Only']['id'] + '/notes'
+    assert client.get(other).json['notes'] == ''
+    assert client.get(url + '/p-' + 'a' * 64 + '/notes').status_code == 404
+    assert app.test_client().get(note_url).status_code == 401
+    assert client.post(url).status_code == 405

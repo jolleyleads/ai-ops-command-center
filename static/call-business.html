@@ -3,23 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Call a business | AutoMake AI</title>
+<title>Click to Call | AutoMake AI</title>
 <link rel="stylesheet" href="/static/call-business.css">
 <script defer src="/static/call-business.js"></script>
 </head>
 <body>
 <main>
 <a href="/chat-operator">← Back to AutoMake AI</a>
-<h1>Call a business</h1>
-<p>Check the number and prep what you want to say. AutoMake does not dial or record the call.</p>
+<h1>Click to Call</h1>
+<p>Check the number and prep what you want to say. Your iPhone’s Phone app handles the call.</p>
+<div class="call-layout">
+<section class="directory-card" aria-labelledby="directory-title">
+<h2 id="directory-title">Imported leads</h2>
+<p id="directory-status" role="status">Loading your imported leads…</p>
+<div id="directory" hidden>
+<label for="lead-filter">Find a lead</label>
+<input id="lead-filter" type="search" autocomplete="off" placeholder="Name, company, phone or email">
+<label for="lead-picker">Contact</label>
+<select id="lead-picker" aria-describedby="lead-count"></select>
+<p id="lead-count" role="status"></p>
+
+</div>
+</section>
+<div class="terminal">
+<section id="prospect" hidden aria-labelledby="prospect-title">
+<h2 id="prospect-title">Prospect terminal</h2>
+<dl class="prospect-fields">
+<div><dt>Name</dt><dd id="prospect-name"></dd></div>
+<div><dt>Company</dt><dd id="prospect-company"></dd></div>
+<div><dt>Phone</dt><dd id="prospect-phone"></dd></div>
+<div><dt>Email</dt><dd id="prospect-email"></dd></div>
+</dl>
+<label for="prospect-notes">Private notes</label>
+<textarea id="prospect-notes" maxlength="4000" rows="4" disabled placeholder="What did they say? Who should you ask for next time?"></textarea>
+<button type="button" id="save-notes" class="secondary" disabled>Save notes</button>
+<p id="notes-status" role="status"></p>
+</section>
 <form id="call-form">
+<h2>Call script</h2>
+<label for="purpose">Call script</label>
+<select id="purpose">
+<option value="automation">Automation job inquiry</option>
+<option value="business">Business inquiry</option>
+<option value="custom">Write your own</option>
+</select>
 <label for="business">Business <span>(optional)</span></label>
 <input id="business" maxlength="120" autocomplete="organization">
 <label for="phone">Phone number</label>
 <input id="phone" type="tel" inputmode="tel" maxlength="40" required placeholder="757-555-0123">
-<label for="question">What do you want to ask?</label>
+<label for="question">What to say</label>
 <textarea id="question" maxlength="600" rows="3" required placeholder="Are you still hiring for this role?"></textarea>
-<button type="submit">Review call</button>
+<button type="submit">Click to Call</button>
 <p id="error" role="alert" hidden></p>
 </form>
 <section id="review" hidden aria-labelledby="review-title">
@@ -30,6 +64,8 @@
 <a id="dial" class="button">Open phone dialer</a>
 <p>Your phone app handles the call. You decide whether to dial.</p>
 </section>
+</div>
+</div>
 </main>
 </body>
 </html>

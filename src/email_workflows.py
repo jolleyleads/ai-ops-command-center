@@ -107,6 +107,14 @@ class ImportedPhoneContact(db.Model):
         return {'phone': self.phone, 'company': self.company, 'name': self.name}
 
 
+class ProspectCallNotes(db.Model):
+    __tablename__ = 'prospect_call_notes'
+    workspace_id = db.Column(db.String(96), primary_key=True)
+    contact_key = db.Column(db.String(66), primary_key=True)
+    notes = db.Column(db.Text, nullable=False, default='')
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 with app.app_context():
     db.create_all()
 
@@ -217,6 +225,85 @@ def contact_view(row):
             'can_activate': state in {'idle', 'held'} and _usable(lead) and not unsafe,
             'job_id': row.last_job_id, 'source': 'Added by you',
             'follow_up_due_at': lead.follow_up_due_at.isoformat()+'Z' if lead and lead.follow_up_due_at else None}
+
+
+@app.get('/api/operator/call-contacts')
+def call_contacts():
+    """Read-only directory of imported contacts in the signed-in owner workspace."""
+    if not oa._operator_session_authorized() or not _owner():
+        return jsonify(ok=False, error='Sign in to your owner workspace to see imported leads.'), 401
+
+    # Join only to workspace-owned leads for legacy contact details. Never expose
+    # campaign state, email contents, or someone else's lead through this directory.
+    lead = oa.OutreachLead
+    rows = (db.session.query(EmailWorkflowContact.id, EmailWorkflowContact.email, EmailWorkflowContactDetails.name,
+                             EmailWorkflowContactDetails.phone, EmailWorkflowContactDetails.company,
+                             lead.contact_name, lead.company, lead.evidence_json, ImportedIntroduction.purpose)
+            .outerjoin(EmailWorkflowContactDetails, EmailWorkflowContactDetails.contact_id == EmailWorkflowContact.id)
+            .outerjoin(lead, (lead.id == EmailWorkflowContact.lead_id) & scope(lead, 'lead', OWNER))
+            .outerjoin(ImportedIntroduction, ImportedIntroduction.contact_id == EmailWorkflowContact.id)
+            .filter(EmailWorkflowContact.workspace_id == OWNER).all())
+
+    def identity(phone, company, name):
+        digits = re.sub(r'\D', '', phone)
+        if len(digits) == 11 and digits.startswith('1'):
+            digits = digits[1:]
+        return (digits, company.casefold().strip(), name.casefold().strip())
+
+    contacts, represented = [], set()
+    for contact_id, email, name, phone, company, lead_name, lead_company, evidence, purpose in rows:
+        if not phone and evidence:
+            try:
+                items = json.loads(evidence)
+            except (ValueError, TypeError):
+                items = None
+            if isinstance(items, list):
+                phone = next((entry['phone'] for entry in items if isinstance(entry, dict)
+                              and entry.get('source') == 'user_provided_email'
+                              and isinstance(entry.get('phone'), str) and entry['phone']), '')
+        name = name or lead_name or ''
+        company = company or (lead_company if lead_company != 'Email contact' else '') or ''
+        phone = phone or ''
+        if phone:
+            represented.add(identity(phone, company, name))
+        contacts.append(dict(id="e-" + contact_id, email=email, name=name, phone=phone, company=company,
+                             purpose={'job': 'automation', 'partner': 'business'}.get(purpose, '')))
+
+    for row in ImportedPhoneContact.query.filter_by(workspace_id=OWNER).all():
+        name, company, phone = row.name or '', row.company or '', row.phone
+        key = identity(phone, company, name)
+        if key not in represented:
+            represented.add(key)
+            contacts.append(dict(id='p-' + row.id, email='', name=name, phone=phone, company=company, purpose=''))
+
+    contacts.sort(key=lambda item: (item['company'] or item['name'] or item['email'] or item['phone']).casefold())
+    return jsonify(ok=True, contacts=contacts, csrf_token=oa._csrf_token())
+
+
+@app.route('/api/operator/call-contacts/<key>/notes', methods=['GET', 'PUT'])
+def call_contact_notes(key):
+    if not oa._operator_session_authorized() or not _owner():
+        return jsonify(ok=False, error='Sign in to your owner workspace.'), 401
+    if not re.fullmatch(r'[ep]-[a-f0-9]{64}', key):
+        return jsonify(ok=False, error='Contact not found.'), 404
+    model = EmailWorkflowContact if key.startswith('e-') else ImportedPhoneContact
+    if not model.query.filter_by(id=key[2:], workspace_id=OWNER).first():
+        return jsonify(ok=False, error='Contact not found.'), 404
+    row = db.session.get(ProspectCallNotes, (OWNER, key))
+    if request.method == 'GET':
+        return jsonify(ok=True, notes=row.notes if row else '')
+    if not oa._csrf_ok():
+        return jsonify(ok=False, error='Reload the page and sign in before saving notes.'), 403
+    data = request.get_json(silent=True)
+    notes = data.get('notes') if isinstance(data, dict) else None
+    if not isinstance(notes, str) or len(notes) > 4000:
+        return jsonify(ok=False, error='Enter up to 4,000 characters of notes.'), 400
+    if row is None:
+        row = ProspectCallNotes(workspace_id=OWNER, contact_key=key)
+        db.session.add(row)
+    row.notes, row.updated_at = notes, datetime.utcnow()
+    db.session.commit()
+    return jsonify(ok=True)
 
 
 @app.post('/api/chat/email-workflows/pdf-preview')
