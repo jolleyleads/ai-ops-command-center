@@ -89,7 +89,7 @@ def trial_remaining():
 
 PUBLIC={'index','chat_operator_ui','customer_dashboard_script','customer_access_script','automake_logo',
         'login','customer_login','google_login','google_callback','customer_session','customer_logout',
-        'create_customer_invoice','customer_invoice_status','chat_access','health','api_health','test_smart_search','create_research_job','get_research_job',
+        'create_customer_invoice','customer_invoice_status','public_service_invoice','chat_access','health','api_health','test_smart_search','create_research_job','get_research_job',
         'cancel_research_job','operator_login','static'}
 
 @app.before_request

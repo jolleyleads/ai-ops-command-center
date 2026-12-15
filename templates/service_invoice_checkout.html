@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Invoice {{ number }} | AutoMake AI</title>
+<link rel="stylesheet" href="/static/call-business.css"><link rel="stylesheet" href="/static/create-invoice.css">
+</head><body><main class="customer-checkout">
+<header class="invoice-brand">AutoMake AI</header>
+<section aria-labelledby="public-total">
+<div class="section-head"><p class="eyebrow">INVOICE {{ number }}</p><span class="badge">{{ 'Test mode' if sandbox else status }}</span></div>
+<h1 id="public-total">${{ "{:,.2f}".format(total / 100) }} <small>USD</small></h1>
+<p>From <strong>{{ business }}</strong>{% if due %} · Due {{ due }}{% endif %}</p>
+<details open><summary>Invoice details</summary>
+<table><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Amount</th></tr></thead><tbody>
+{% for item in items %}<tr><td>{{ item.description }}</td><td>{{ item.quantity }}</td><td>${{ "{:,.2f}".format(item.amount_cents / 100) }}</td></tr>{% endfor %}
+</tbody></table><dl class="totals">{% for label, cents in totals %}<div><dt>{{ label }}</dt><dd>{{ '-' if cents < 0 else '' }}${{ "{:,.2f}".format((cents|abs) / 100) }}</dd></div>{% endfor %}</dl>
+</details>
+{% if url %}<a class="button pay-button" href="{{ url }}" rel="noreferrer">Continue to secure payment</a>
+<p class="payment-caption">{% if sandbox %}Test checkout only. Do not enter real payment details.{% else %}Choose credit, debit or Cash App Pay on Square’s secure checkout, where available.{% endif %}</p>
+{% elif status == 'paid' %}<p>Payment received. Thank you.</p>
+{% else %}<p>Checkout is not available. Contact the business that sent this invoice.</p>{% endif %}
+</section></main></body></html>

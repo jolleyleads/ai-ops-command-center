@@ -2,8 +2,11 @@
 from datetime import date, datetime, timezone
 import re
 from uuid import uuid4
+from secrets import token_urlsafe
 
-from flask import jsonify, request
+from flask import jsonify, request, render_template, url_for
+
+from src import square_invoice_checkout as square
 
 ROOT = "/api/operator/invoices"
 
@@ -76,6 +79,16 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
         details = db.Column(db.JSON, nullable=False)
         created = db.Column(db.DateTime(timezone=True), nullable=False)
 
+    class InvoiceCheckout(db.Model):
+        __tablename__ = "owner_service_invoice_checkout"
+        invoice_id = db.Column(db.String(32), db.ForeignKey(OwnerInvoice.id), primary_key=True)
+        public_token = db.Column(db.String(40), nullable=False, unique=True)
+        square_url = db.Column(db.String(2048))
+        order_id = db.Column(db.String(192), unique=True)
+        mode = db.Column(db.String(12), nullable=False)
+        location = db.Column(db.String(100), nullable=False)
+        created = db.Column(db.DateTime, nullable=False)
+
     def error(message, status):
         return jsonify(error=message), status
 
@@ -94,13 +107,22 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
 
     @app.after_request
     def private_invoice_cache(response):
-        if request.path == ROOT or request.path.startswith(ROOT + "/"):
+        if request.path == ROOT or request.path.startswith(ROOT + "/") or request.path.startswith("/pay/invoice/"):
             response.headers["Cache-Control"] = "private, no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        if request.path.startswith("/pay/invoice/"):
+            response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+            response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         return response
 
     def serialize(row):
-        return dict(id=row.id, number=row.number, state=row.state, **row.details)
+        checkout = db.session.get(InvoiceCheckout, row.id)
+        path = (url_for("public_service_invoice", token=checkout.public_token)
+                if checkout and checkout.square_url else None)
+        return dict(id=row.id, number=row.number, state=row.state, checkout_path=path,
+                    checkout_started=checkout is not None, checkout_mode=checkout.mode if checkout else None,
+                    **row.details)
 
     def save(row, data, create=False):
         try:
@@ -116,7 +138,8 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
     def owner_invoice_index():
         if request.method == "GET":
             rows = OwnerInvoice.query.order_by(OwnerInvoice.created.desc(), OwnerInvoice.id.desc()).limit(250).all()
-            return jsonify(csrf_token=csrf_token(), invoices=[
+            cfg = square.config()
+            return jsonify(csrf_token=csrf_token(), checkout_mode=cfg.mode if cfg else None, invoices=[
                 dict(id=r.id, number=r.number, state=r.state, customer_name=r.details["customer_name"],
                      total_cents=r.details["total_cents"]) for r in rows])
         now, key = datetime.now(timezone.utc), uuid4().hex
@@ -149,6 +172,83 @@ def register_owner_invoices(app, db, *, owner_session, csrf_token, csrf_ok):
             return error("That status change is unavailable.", 409)
         if target == "unpaid" and row.details["total_cents"] <= 0:
             return error("Enter a positive total before issuing.", 400)
+        if target in {"paid", "void"} and db.session.get(InvoiceCheckout, row.id):
+            return error("This invoice has a Square checkout. Check Square before changing its payment status.", 409)
         row.state = target
         db.session.commit()
         return jsonify(invoice=serialize(row))
+
+    def checkout_for(invoice_id, action):
+        row = OwnerInvoice.query.filter_by(id=invoice_id).with_for_update().first()
+        if not row:
+            return error("Invoice not found.", 404)
+        if row.state != "unpaid":
+            return error("Only an issued, unpaid invoice can use checkout.", 409)
+        cfg = square.config()
+        if not cfg:
+            return error("Connect a Square seller account before creating or checking a payment link.", 503)
+
+        checkout = db.session.get(InvoiceCheckout, row.id)
+        if checkout and (checkout.mode != cfg.mode or checkout.location != cfg.location):
+            return error("The linked Square location or environment has changed.", 409)
+        if action == "create":
+            if checkout and checkout.square_url:
+                return jsonify(invoice=serialize(row))
+            if not checkout:
+                # Persist the attempt first so a timeout cannot permit manual pay/void or a replacement link.
+                checkout = InvoiceCheckout(invoice_id=row.id, public_token=token_urlsafe(24),
+                                           mode=cfg.mode, location=cfg.location,
+                                           created=datetime.now(timezone.utc).replace(tzinfo=None))
+                db.session.add(checkout)
+                db.session.commit()
+                row = OwnerInvoice.query.filter_by(id=invoice_id).with_for_update().one()
+                checkout = db.session.get(InvoiceCheckout, invoice_id)
+                if checkout.square_url:
+                    return jsonify(invoice=serialize(row))
+            elapsed = datetime.now(timezone.utc).replace(tzinfo=None) - checkout.created
+            if elapsed.total_seconds() > 1800:
+                return error("This checkout attempt was not confirmed. Check Square before trying again.", 409)
+            try:
+                url, order_id = square.create(cfg, row.id, row.number, row.details["total_cents"])
+            except square.SquareUnavailable:
+                return error("Square did not confirm a checkout link. No new link is available yet.", 502)
+            checkout.square_url, checkout.order_id = url, order_id
+            db.session.commit()
+            return jsonify(invoice=serialize(row))
+        if not checkout or not checkout.order_id:
+            return error("Create and confirm a payment link first.", 409)
+        try:
+            confirmed = square.paid(cfg, checkout.order_id, row.details["total_cents"])
+        except square.SquareUnavailable:
+            return error("Square did not confirm the payment status. Try checking again.", 502)
+        if confirmed and cfg.mode == "production":
+            row.state = "paid"
+            db.session.commit()
+        return jsonify(invoice=serialize(row), sandbox_payment=confirmed and cfg.mode == "sandbox")
+
+    @app.post(ROOT + "/<invoice_id>/checkout")
+    def owner_invoice_checkout(invoice_id):
+        return checkout_for(invoice_id, "create")
+
+    @app.post(ROOT + "/<invoice_id>/checkout/check")
+    def owner_invoice_check_checkout(invoice_id):
+        return checkout_for(invoice_id, "check")
+
+    @app.get("/pay/invoice/<token>")
+    def public_service_invoice(token):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32}", token):
+            return error("Invoice link not found.", 404)
+        checkout = InvoiceCheckout.query.filter_by(public_token=token).first()
+        if not checkout or not checkout.square_url:
+            return error("Invoice link not found.", 404)
+        row = db.session.get(OwnerInvoice, checkout.invoice_id)
+        if not row or row.state not in {"unpaid", "paid"}:
+            return error("Invoice link not found.", 404)
+        d = row.details
+        return render_template("service_invoice_checkout.html", number=row.number, status=row.state,
+                               business=d["business_name"], due=d["due_date"], items=d["items"],
+                               totals=[("Subtotal", d["subtotal_cents"]), ("Discount", -d["discount_cents"]),
+                                       ("Tax", d["tax_cents"]), ("Shipping", d["shipping_cents"])],
+                               total=d["total_cents"], sandbox=checkout.mode == "sandbox",
+                               url=checkout.square_url if row.state == "unpaid" and
+                               square.valid_checkout_url(checkout.square_url, checkout.mode) else None)

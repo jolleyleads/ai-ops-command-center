@@ -7,7 +7,8 @@ from src.owner_invoices import ROOT, normalize_invoice, register_owner_invoices
 
 
 def make_app():
-    app = Flask(__name__, static_folder=str(Path(__file__).resolve().parents[1] / "static"))
+    app = Flask(__name__, static_folder=str(Path(__file__).resolve().parents[1] / "static"),
+                template_folder=str(Path(__file__).resolve().parents[1] / "templates"))
     app.config.update(SQLALCHEMY_DATABASE_URI="sqlite://", TESTING=True)
     db = SQLAlchemy(app)
     register_owner_invoices(app, db, owner_session=lambda: request.headers.get("X-Owner") == "test",
@@ -68,3 +69,69 @@ def test_bad_amounts_and_menu():
     page = (Path(__file__).resolve().parents[1] / "demo/index.html").read_text()
     assert 'href="/static/create-invoice.html"' in page.split('>Workflows</summary>',1)[0]
     assert client.get("/static/create-invoice.html").status_code == 200
+
+
+def test_square_checkout_and_public_invoice(monkeypatch):
+    from src import square_invoice_checkout as square
+    client = make_app().test_client()
+    write = {"X-Owner": "test", "X-CSRF-Token": "test-token"}
+    created = client.post(ROOT, json=details(), headers=write).json["invoice"]
+    endpoint = ROOT + "/" + created["id"]
+    assert client.post(endpoint + "/status", json={"state": "unpaid"}, headers=write).status_code == 200
+    monkeypatch.delenv("AUTOMAKE_SQUARE_ACCESS_TOKEN", raising=False)
+    assert client.post(endpoint + "/checkout", json={}, headers=write).status_code == 503
+    cfg = square.SquareConfig("test-secret", "TESTLOC", "production")
+    monkeypatch.setattr(square, "config", lambda: cfg)
+    calls = []
+    real = {"status": "APPROVED", "amount": 18893, "currency": "USD", "refund": 0}
+
+    def processor(config, method, path, payload=None):
+        assert cfg == config
+        calls.append((method, path, payload))
+        if method == "POST":
+            assert payload["quick_pay"]["price_money"] == {"amount":18893, "currency":"USD"}
+            assert payload["checkout_options"]["accepted_payment_methods"]["cash_app_pay"] is True
+            assert created["id"] in payload["idempotency_key"]
+            assert "billing@example.com" not in str(payload)
+            return {"payment_link":{"url":"https://square.link/u/sample", "order_id":"sample-order"}}
+        if path.startswith("/v2/orders"):
+            return {"order":{"id":"sample-order", "location_id":cfg.location,
+                             "tenders":[{"payment_id":"sample-pay"}]}}
+        return {"payment":{"id":"sample-pay","order_id":"sample-order","location_id":cfg.location,
+                           "status":real["status"],"amount_money":{"amount":real["amount"],"currency":real["currency"]},
+                           "refunded_money":{"amount":real["refund"],"currency":"USD"}}}
+
+    monkeypatch.setattr(square, "_json", processor)
+    assert client.post(endpoint + "/checkout", json={}, headers={}).status_code == 401
+    assert client.post(endpoint + "/checkout", json={}, headers={"X-Owner":"test"}).status_code == 403
+    link = client.post(endpoint + "/checkout", json={"amount":1}, headers=write).json["invoice"]
+    assert client.post(endpoint + "/checkout", json={}, headers=write).json["invoice"]["checkout_path"] == link["checkout_path"]
+    assert len(calls) == 1
+    assert client.post(endpoint + "/status", json={"state":"paid"}, headers=write).status_code == 409
+    assert client.post(endpoint + "/status", json={"state":"void"}, headers=write).status_code == 409
+    public = client.get(link["checkout_path"])
+    assert public.status_code == 200
+    assert public.headers["Referrer-Policy"] == "no-referrer"
+    assert "no-store" in public.headers["Cache-Control"]
+    assert b"188.93" in public.data and b"Workflow setup" in public.data
+    assert b"https://square.link/u/sample" in public.data
+    assert b"billing@example.com" not in public.data and b"Sample Electric" not in public.data
+    assert b"Please include" not in public.data
+    assert client.get("/pay/invoice/" + "a"*32).status_code == 404
+    assert client.post(endpoint + "/checkout/check", json={}, headers=write).json["invoice"]["state"] == "unpaid"
+    real.update(status="COMPLETED",amount=18894)
+    assert client.post(endpoint + "/checkout/check", json={}, headers=write).json["invoice"]["state"] == "unpaid"
+    real.update(amount=18893,refund=1)
+    assert client.post(endpoint + "/checkout/check", json={}, headers=write).json["invoice"]["state"] == "unpaid"
+    real.update(refund=0)
+    assert client.post(endpoint + "/checkout/check", json={}, headers=write).json["invoice"]["state"] == "paid"
+    assert b"https://square.link/u/sample" not in client.get(link["checkout_path"]).data
+
+
+def test_link_rejects_invalid_destinations():
+    from src.square_invoice_checkout import valid_checkout_url
+    for bad in ("http://square.link/u/x","https://square.link.example.org/u/x",
+                "https://square.link@fake.example.org/u/x","https://sandbox.square.link/u/x"):
+        assert not valid_checkout_url(bad,"production")
+    assert valid_checkout_url("https://square.link/u/x","production")
+    assert valid_checkout_url("https://sandbox.square.link/u/x","sandbox")

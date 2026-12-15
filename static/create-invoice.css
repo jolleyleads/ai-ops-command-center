@@ -20,3 +20,14 @@ th,td{padding:.55rem .2rem;border-bottom:1px solid #dce1ea;vertical-align:top} t
 @media(max-width:780px){.layout{display:flex;flex-direction:column}.layout>*{width:100%}}
 @media(max-width:450px){.line-item{grid-template-columns:repeat(2,minmax(0,1fr)) auto}.line-item label:first-child{grid-column:1/-1}.adjustments,.pair{grid-template-columns:1fr}}
 @media print{body{background:white;color:black}.screen{display:none!important}main{padding:0;max-width:none}.layout{display:block}#preview{border:none;padding:0}tr{break-inside:avoid}.badge{border:1px solid #ccc}}
+
+.invoice-brand{color:#123778;font-weight:750;letter-spacing:.015em;margin-bottom:1.1rem}
+.eyebrow{font-size:.8rem;font-weight:700;letter-spacing:.08em;color:#42536f}
+.customer-checkout{max-width:37rem}
+.customer-checkout section{padding:clamp(1rem,5vw,2rem);box-shadow:0 10px 32px rgb(25 57 101 / 8%);overflow-wrap:anywhere}
+.customer-checkout h1{font-size:clamp(2rem,11vw,3rem);margin:.35rem 0 .1rem;line-height:1.15}
+.customer-checkout h1 small{font-size:1rem;color:#42536f}
+.pay-button{display:block;width:100%;border-radius:2rem;text-align:center}
+.payment-caption{color:#42536f;font-size:.88rem;text-align:center}
+.checkout-panel{display:grid;gap:.65rem;margin:1rem 0;background:#f5f8ff;border:1px solid #dce1ea;border-radius:.65rem;padding:.8rem}
+.checkout-panel h3,.checkout-panel p{margin:0}
