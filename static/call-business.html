@@ -11,7 +11,7 @@
 <main>
 <a href="/chat-operator">← Back to AutoMake AI</a>
 <h1>Click to Call</h1>
-<p>Check the number and prep what you want to say. AutoMake does not dial or record the call.</p>
+<p>Check the number and prep what you want to say. Your iPhone’s Phone app handles the call.</p>
 <div class="call-layout">
 <section class="directory-card" aria-labelledby="directory-title">
 <h2 id="directory-title">Imported leads</h2>
@@ -38,19 +38,6 @@
 <textarea id="prospect-notes" maxlength="4000" rows="4" disabled placeholder="What did they say? Who should you ask for next time?"></textarea>
 <button type="button" id="save-notes" class="secondary" disabled>Save notes</button>
 <p id="notes-status" role="status"></p>
-<details id="recordings">
-<summary>Call recording &amp; playback</summary>
-<p>Ask the other person before recording. If available, use <strong>More → Call Recording</strong> in the iPhone Phone app. Both people hear a notice. In Notes → Call Recordings, open the recording and use <strong>Save Audio Files</strong> to save it to Files. <a href="https://support.apple.com/guide/iphone/iph57c6590e9/ios" target="_blank" rel="noopener noreferrer">Apple’s instructions</a></p>
-<label for="recording-file">Add recording from Files</label>
-<input id="recording-file" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm,.aac">
-<p class="recording-help">One recording per prospect, saved only in this browser. Keep the original in Files.</p>
-<p id="recording-status" role="status"></p>
-<div id="recording-player" hidden>
-<p id="recording-name"></p>
-<audio id="recording-audio" controls preload="metadata"></audio>
-<button id="remove-recording" type="button" class="secondary">Remove from this browser</button>
-</div>
-</details>
 </section>
 <form id="call-form">
 <h2>Call script</h2>
