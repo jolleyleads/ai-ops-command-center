@@ -6,10 +6,10 @@ from flask_sqlalchemy import SQLAlchemy
 from src.owner_invoices import ROOT, normalize_invoice, register_owner_invoices
 
 
-def make_app():
+def make_app(database="sqlite://"):
     app = Flask(__name__, static_folder=str(Path(__file__).resolve().parents[1] / "static"),
                 template_folder=str(Path(__file__).resolve().parents[1] / "templates"))
-    app.config.update(SQLALCHEMY_DATABASE_URI="sqlite://", TESTING=True)
+    app.config.update(SQLALCHEMY_DATABASE_URI=database, TESTING=True)
     db = SQLAlchemy(app)
     register_owner_invoices(app, db, owner_session=lambda: request.headers.get("X-Owner") == "test",
                             csrf_token=lambda: "test-token",
@@ -96,7 +96,8 @@ def test_native_share_without_processor(monkeypatch):
 
 
 def test_embedded_payments_match_total_and_do_not_duplicate(monkeypatch):
-    from src import square_invoice_checkout as square
+    from src import owner_invoices, square_invoice_checkout as square
+    monkeypatch.setattr(owner_invoices,"payment_database_supported",lambda db:True)
     cfg=square.SquareConfig("fake-secret","sq0idp-test","LOCATION","production")
     monkeypatch.setattr(square,"config",lambda:cfg)
     client=make_app().test_client()
@@ -110,7 +111,7 @@ def test_embedded_payments_match_total_and_do_not_duplicate(monkeypatch):
     assert b"https://web.squarecdn.com/v1/square.js" in page.data
     assert b"fake-secret" not in page.data and b"card-entry" in page.data and b"cash-entry" in page.data
     assert "frame-src https://web.squarecdn.com" in page.headers["Content-Security-Policy"]
-    status={"value":"unknown"}; calls=[]
+    status={"value":"PENDING"}; calls=[]
 
     def payment(**args):
         return {"id":"payment-1","status":status["value"],"location_id":cfg.location,
@@ -129,18 +130,16 @@ def test_embedded_payments_match_total_and_do_not_duplicate(monkeypatch):
     body={"source":"cnon:synthetic"}
     assert client.post(endpoint_payment,json=body).status_code==403
     assert client.post(endpoint_payment,json={**body,"amount":1},headers=headers).status_code==400
-    assert client.post(endpoint_payment,json=body,headers=headers).status_code==502
+    assert client.post(endpoint_payment,json=body,headers=headers).status_code==202
     assert client.post(endpoint_payment,json={"source":"different-token"},headers=headers).status_code==409
     assert client.post(endpoint+"/status",json={"state":"paid"},headers=write).status_code==409
-    status["value"]="PENDING"
-    assert client.post(endpoint_payment,json=body,headers=headers).status_code==202
-    assert len(calls)==2 and calls[0]==calls[1]
+    assert len(calls)==1
     assert client.post(endpoint_payment,json=body,headers=headers).status_code==409
     status["value"]="COMPLETED"
     assert client.post(endpoint+"/checkout/check",json={},headers=write).json["invoice"]["state"]=="paid"
     assert client.post(endpoint_payment,json={"source":"different-token"},headers=headers).json["payment_status"]=="paid"
     assert b"Payment received" in client.get(link).data
-    assert len(calls)==2
+    assert len(calls)==1
 
 
 def test_live_credentials_require_explicit_enable(monkeypatch):
@@ -153,3 +152,64 @@ def test_live_credentials_require_explicit_enable(monkeypatch):
     assert square.config() is None
     monkeypatch.setenv("AUTOMAKE_SQUARE_LIVE_ENABLED","true")
     assert square.config().mode=="production"
+
+def test_sqlite_is_view_only_even_with_a_configured_merchant(monkeypatch):
+    from src import square_invoice_checkout as square
+    monkeypatch.setattr(square,"config",lambda:square.SquareConfig("fake","sq0idp-fake","LOC","production"))
+    def never_called(*args,**kwargs):
+        raise AssertionError("Processor must not be contacted on SQLite")
+    monkeypatch.setattr(square,"create",never_called)
+    c=make_app().test_client()
+    write={"X-Owner":"test","X-CSRF-Token":"test-token"}
+    i=c.post(ROOT,json=details(),headers=write).json["invoice"]["id"]
+    c.post(f"{ROOT}/{i}/status",json={"state":"unpaid"},headers=write)
+    link=c.post(f"{ROOT}/{i}/checkout",json={},headers=write).json["invoice"]["checkout_path"]
+    assert c.get(ROOT,headers=write).json["checkout_mode"] is None
+    assert b"square.js" not in c.get(link).data
+    assert c.post(link+"/payment",json={"source":"synthetic-token"},
+                  headers={"Origin":"https://localhost"}).status_code==503
+
+
+def test_competing_claims_and_unknown_result_never_submit_twice(monkeypatch,tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from sqlalchemy import event
+    from src import owner_invoices, square_invoice_checkout as square
+    # Exercise the CAS against a file-backed test backend even though the
+    # production gate above forbids using SQLite for processor requests.
+    monkeypatch.setattr(owner_invoices,"payment_database_supported",lambda db:True)
+    monkeypatch.setattr(square,"config",lambda:square.SquareConfig("fake","sq0idp-fake","LOC","production"))
+    app=make_app("sqlite:///"+str(tmp_path/"race.db"))
+    c=app.test_client()
+    write={"X-Owner":"test","X-CSRF-Token":"test-token"}
+    i=c.post(ROOT,json=details(),headers=write).json["invoice"]["id"]
+    c.post(f"{ROOT}/{i}/status",json={"state":"unpaid"},headers=write)
+    link=c.post(f"{ROOT}/{i}/checkout",json={},headers=write).json["invoice"]["checkout_path"]
+    calls=[]
+    both_claiming=Barrier(2)
+
+    def overlap(conn,cursor,statement,params,ctx,many):
+        if statement.startswith("UPDATE owner_service_invoice_checkout SET attempt_id"):
+            both_claiming.wait(timeout=5)
+
+    with app.app_context():
+        database=app.extensions["sqlalchemy"]
+        event.listen(database.engine,"before_cursor_execute",overlap)
+
+    def timeout(cfg,**kwargs):
+        calls.append(kwargs["key"])
+        raise square.SquareUnavailable()
+    monkeypatch.setattr(square,"create",timeout)
+
+    def submit(source):
+        with app.test_client() as payer:
+            return payer.post(link+"/payment",json={"source":source},
+                              headers={"Origin":"https://localhost"}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes=list(pool.map(submit,("synthetic-first","synthetic-second")))
+    assert sorted(outcomes) in ([409,502],[502,503])
+    assert len(calls)==1
+    assert submit("synthetic-first")==409
+    assert submit("synthetic-second")==409
+    assert len(calls)==1
