@@ -84,6 +84,10 @@ from src.projects import register_projects
 register_projects(app, db,
     owner_session=lambda: _operator_session_authorized() and current_workspace() == OWNER,
     csrf_token=_csrf_token, csrf_ok=_csrf_ok)
+from src.owner_invoices import register_owner_invoices
+register_owner_invoices(app, db,
+    owner_session=lambda: _operator_session_authorized() and current_workspace() == OWNER,
+    csrf_token=_csrf_token, csrf_ok=_csrf_ok)
 with app.app_context():
     db.create_all()
 
