@@ -23,3 +23,13 @@ button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 400px) { .prospect-fields { grid-template-columns: 1fr; } }
 [hidden] { display: none !important; }
 
+
+#lead-filter { margin-bottom: .2rem; }
+#lead-count { margin: .2rem 0 .55rem; }
+#lead-results { margin: 0; padding: 0; list-style: none; max-height: 22rem; overflow: auto; }
+#lead-results li + li { margin-top: .35rem; }
+.lead-result { display: block; width: 100%; min-height: 44px; padding: .55rem .7rem; text-align: left; color: #171923; background: #f5f7fa; border: 1px solid #dce1ea; overflow-wrap: anywhere; }
+.lead-result span { display: block; font-size: .85rem; font-weight: 400; color: #444c5e; }
+.lead-result span:empty { display: none; }
+.lead-result:hover, .lead-result:focus-visible { background: #e9effb; }
+.lead-result:focus-visible { outline: 2px solid #174eb4; outline-offset: -2px; }

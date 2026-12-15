@@ -33,7 +33,7 @@ if (typeof document !== 'undefined') {
   const review = get('review');
   const error = get('error');
   const dial = get('dial');
-  const picker = get('lead-picker');
+  const results = get('lead-results');
   const filter = get('lead-filter');
   const prospect = get('prospect');
   const notes = get('prospect-notes');
@@ -59,24 +59,79 @@ if (typeof document !== 'undefined') {
     question.value = callScript(purpose.value, selected?.name || '', business.value.trim());
     resetReview();
   }
-  function renderPicker() {
-    const query = filter.value.trim().toLowerCase();
-    const digits = query.replace(/\D/g, '');
-    const current = picker.value;
-    picker.replaceChildren(new Option('Choose an imported lead', ''));
-    let matches = 0;
-    contacts.forEach((item, i) => {
-      const label = [item.name, item.company, item.phone, item.email].filter(Boolean).join(' · ');
-      if (query && !label.toLowerCase().includes(query) &&
-          !(digits.length >= 3 && /^[\d+(). -]+$/.test(query) && item.phone.replace(/\D/g, '').includes(digits))) return;
-      picker.add(new Option(label, String(i)));
-      matches++;
-    });
-    const chosen = selected ? String(contacts.indexOf(selected)) : current;
-    if ([...picker.options].some(option => option.value === chosen)) picker.value = chosen;
-    get('lead-count').textContent = matches + ' of ' + contacts.length + ' contacts';
+  const leadCount = get('lead-count');
+  const resultLimit = 12;
+  function leadLabel(item) {
+    return item.name || item.company || item.phone || item.email || 'Unnamed lead';
   }
-  filter.addEventListener('input', renderPicker);
+  function renderResults() {
+    const query = filter.value.trim().toLowerCase().replace(/\s+/g, ' ');
+    const digits = query.replace(/\D/g, '');
+    const phoneQuery = digits.length > 0 && /^[\d+(). -]+$/.test(query);
+    const matches = contacts.filter(item => {
+      const label = [item.name, item.company, item.phone, item.email].filter(Boolean).join(' ').toLowerCase();
+      return !query || query.split(' ').every(part => label.includes(part)) ||
+        (phoneQuery && String(item.phone || '').replace(/\D/g, '').includes(digits));
+    });
+    const rows = matches.slice(0, resultLimit).map(item => {
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'lead-result';
+      button.disabled = filter.disabled;
+      const title = document.createElement('strong');
+      title.textContent = leadLabel(item);
+      const summary = document.createElement('span');
+      summary.textContent = [...new Set([item.company, item.phone, item.email])]
+        .filter(value => value && value !== title.textContent).join(' · ');
+      button.append(title, summary);
+      button.addEventListener('click', () => chooseLead(item));
+      row.append(button);
+      return row;
+    });
+    results.replaceChildren(...rows);
+    results.hidden = !rows.length;
+    leadCount.textContent = !rows.length ? 'No leads match your search.' :
+      matches.length > resultLimit ? 'Showing ' + resultLimit + ' of ' + matches.length + ' leads. Keep typing to narrow results.' :
+      matches.length + (matches.length === 1 ? ' lead found.' : ' leads found.');
+  }
+  function showSelection(item) {
+    filter.value = leadLabel(item);
+    results.hidden = true;
+    leadCount.textContent = 'Selected: ' + leadLabel(item);
+    get('prospect-title').focus();
+  }
+  filter.addEventListener('input', renderResults);
+  filter.addEventListener('focus', renderResults);
+  filter.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !results.hidden) {
+      results.hidden = true;
+    } else if (event.key === 'ArrowDown' || event.key === 'Enter') {
+      if (results.hidden) renderResults();
+      const first = results.querySelector('button:not([disabled])');
+      if (first) {
+        event.preventDefault();
+        if (event.key === 'Enter') first.click();
+        else first.focus();
+      }
+    }
+  });
+  results.addEventListener('keydown', event => {
+    const buttons = [...results.querySelectorAll('button:not([disabled])')];
+    const index = buttons.indexOf(event.target);
+    if (index < 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      buttons[Math.min(index + 1, buttons.length - 1)].focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      (buttons[index - 1] || filter).focus();
+    } else if (event.key === 'Escape') {
+      filter.focus();
+      results.hidden = true;
+    }
+  });
+
   function notesPath(item) {
     return '/api/operator/call-contacts/' + encodeURIComponent(item.id) + '/notes';
   }
@@ -85,7 +140,8 @@ if (typeof document !== 'undefined') {
     if (!selected || notes.disabled || save.disabled) return;
     const version = selectionVersion;
     const value = notes.value;
-    notes.disabled = save.disabled = picker.disabled = filter.disabled = true;
+    notes.disabled = save.disabled = filter.disabled = true;
+    results.querySelectorAll('button').forEach(button => { button.disabled = true; });
     notesStatus.textContent = 'Saving…';
     try {
       const res = await fetch(notesPath(selected), {method: 'PUT', credentials: 'same-origin',
@@ -98,20 +154,22 @@ if (typeof document !== 'undefined') {
       if (version === selectionVersion) notesStatus.textContent = 'Couldn’t save. Your text is still here; try again.';
     } finally {
       if (version === selectionVersion) {
-        notes.disabled = picker.disabled = filter.disabled = false;
+        notes.disabled = filter.disabled = false;
+        results.querySelectorAll('button').forEach(button => { button.disabled = false; });
         save.disabled = notes.value === savedText;
       }
     }
   });
-  picker.addEventListener('change', async () => {
-    if (selected && !notes.disabled && notes.value !== savedText &&
-        !window.confirm('Switch contacts without saving these notes?')) {
-      filter.value = '';
-      renderPicker();
+  async function chooseLead(item) {
+    if (filter.disabled) return;
+    if (selected === item && !notes.disabled) {
+      showSelection(item);
       return;
     }
+    if (selected && !notes.disabled && notes.value !== savedText &&
+        !window.confirm('Switch contacts without saving these notes?')) return;
     const version = ++selectionVersion;
-    selected = picker.value === '' ? null : contacts[Number(picker.value)];
+    selected = item;
     prospect.hidden = !selected;
     phone.value = selected?.phone || '';
     business.value = selected?.company || '';
@@ -123,6 +181,7 @@ if (typeof document !== 'undefined') {
     ['name', 'company', 'phone', 'email'].forEach(field => {
       get('prospect-' + field).textContent = selected[field] || 'Not on file';
     });
+    showSelection(selected);
     notesStatus.textContent = 'Loading notes…';
     try {
       const res = await fetch(notesPath(selected), {method: 'GET', credentials: 'same-origin', cache: 'no-store'});
@@ -135,7 +194,7 @@ if (typeof document !== 'undefined') {
     } catch {
       if (version === selectionVersion) notesStatus.textContent = 'Couldn’t load notes. Reopen this prospect to retry.';
     }
-  });
+  }
   purpose.addEventListener('change', fillScript);
   business.addEventListener('change', () => {
     // Preserve a script the caller already customized.
@@ -161,7 +220,7 @@ if (typeof document !== 'undefined') {
       }
       status.hidden = true;
       get('directory').hidden = false;
-      renderPicker();
+      renderResults();
     } catch {
       status.textContent = 'Couldn’t load your leads. Refresh to retry, or enter a number below.';
     }

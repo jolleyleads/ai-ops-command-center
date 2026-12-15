@@ -32,3 +32,15 @@ def test_call_page_only_reads_directory_and_hands_off_to_dialer():
     assert "fetch('/api/operator/call-contacts', {method: 'GET'" in script
     assert 'Automation job inquiry' in page and 'Business inquiry' in page
     assert "XMLHttpRequest" not in script
+
+
+def test_find_leads_renders_selectable_results_as_you_type():
+    page = (ROOT / "static/call-business.html").read_text()
+    script = (ROOT / "static/call-business.js").read_text()
+    assert '<label for="lead-filter">Find Leads</label>' in page
+    assert 'aria-controls="lead-results"' in page
+    assert 'id="lead-picker"' not in page
+    assert "filter.addEventListener('input', renderResults)" in script
+    assert "button.addEventListener('click', () => chooseLead(item))" in script
+    assert "results.replaceChildren(...rows)" in script
+    assert "showSelection(selected)" in script
