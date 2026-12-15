@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Invoice {{ number }} | AutoMake AI</title>
+<link rel="stylesheet" href="/static/call-business.css"><link rel="stylesheet" href="/static/create-invoice.css">
+{% if cfg %}<script defer src="{{ cfg.cdn }}/v1/square.js"></script>
+<script defer src="/static/embedded-invoice-checkout.js"></script>{% endif %}
+</head><body><main class="customer-checkout">
+<header class="invoice-brand">AutoMake AI</header>
+<section aria-labelledby="public-total">
+<div class="section-head"><p class="eyebrow">INVOICE {{ number }}</p><span class="badge">{{ 'Test mode' if sandbox else status }}</span></div>
+<h1 id="public-total">${{ "{:,.2f}".format(total / 100) }} <small>USD</small></h1>
+<p>From <strong>{{ business }}</strong>{% if due %} · Due {{ due }}{% endif %}</p>
+<details open><summary>Invoice details</summary>
+<table><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Amount</th></tr></thead><tbody>
+{% for item in items %}<tr><td>{{ item.description }}</td><td>{{ item.quantity }}</td><td>${{ "{:,.2f}".format(item.amount_cents / 100) }}</td></tr>{% endfor %}
+</tbody></table><dl class="totals">{% for label, cents in totals %}<div><dt>{{ label }}</dt><dd>{{ '-' if cents < 0 else '' }}${{ "{:,.2f}".format((cents|abs) / 100) }}</dd></div>{% endfor %}</dl>
+</details>
+{% if status == 'paid' %}<p>Payment received. Thank you.</p>
+{% elif test_paid %}<p>Test payment completed. No real funds were collected.</p>
+{% elif pending %}<p>A payment attempt needs confirmation. Do not pay again. Contact the invoice sender if you need help.</p>
+{% elif cfg %}
+<div id="embedded-pay" data-app="{{ cfg.application }}" data-location="{{ cfg.location }}"
+     data-amount="{{ "{:.2f}".format(total / 100) }}" data-reference="{{ number }}">
+<h2>Pay this invoice</h2>
+<p id="payment-status" role="status" aria-live="polite">Loading secure payment options…</p>
+<div id="card-entry"></div>
+<button id="pay-card" class="pay-button" type="button" disabled>Pay ${{ "{:,.2f}".format(total / 100) }} USD by card</button>
+<div id="cash-entry"></div>
+<p class="payment-caption">Payment fields are secured by Square. AutoMake never receives your card number.</p>
+<noscript>Enable JavaScript to use the secure payment form.</noscript>
+</div>
+{% else %}<p>Online payments aren’t enabled for this invoice. Contact the business that sent it.</p>{% endif %}
+</section></main></body></html>
