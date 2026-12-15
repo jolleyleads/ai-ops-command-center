@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Create Invoice | AutoMake AI</title>
+<link rel="stylesheet" href="/static/call-business.css"><link rel="stylesheet" href="/static/create-invoice.css">
+<script defer src="/static/create-invoice.js"></script>
+</head>
+<body><main>
+<header class="screen"><a href="/chat-operator">← Back to AutoMake AI</a><h1>Create Invoice</h1><p>Bill a customer, review the total, and share the invoice when it’s ready.</p></header>
+<p id="status" class="screen" role="status">Loading your invoices…</p>
+<div id="workspace" class="layout" hidden>
+<div class="screen">
+<form id="editor" autocomplete="off">
+<h2 id="editor-title" tabindex="-1">New invoice</h2>
+<fieldset id="fields">
+<legend>Invoice details</legend>
+<label>From <input name="business_name" value="AutoMake AI" required maxlength="120"></label>
+<div class="pair"><label>Bill to <input name="customer_name" placeholder="Customer or company" required maxlength="120"></label>
+<label>Email <input name="customer_email" type="email" placeholder="customer@example.com" maxlength="254"></label></div>
+<div class="pair"><label>Invoice date <input name="issue_date" type="date" required></label>
+<label>Due date <input name="due_date" type="date"></label></div>
+<h3>Items</h3><div id="items"></div><button id="add" class="secondary" type="button">+ Add item</button>
+<details><summary>Discount, tax and shipping</summary>
+<div class="adjustments"><label>Discount ($) <input name="discount" inputmode="decimal" value="0" maxlength="11" required></label>
+<label>Tax (%) <input name="tax_rate" inputmode="decimal" value="0" maxlength="6" required></label>
+<label>Shipping ($) <input name="shipping" inputmode="decimal" value="0" maxlength="9" required></label></div>
+<small>Tax is calculated on the discounted subtotal, before shipping.</small>
+</details>
+<label>Customer note <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+<label>Payment instructions <textarea name="payment_instructions" rows="2" maxlength="2000" placeholder="Tell your customer how to pay. AutoMake doesn’t collect payment here."></textarea></label>
+</fieldset>
+<div class="actions"><a class="button secondary" href="#preview">Preview</a><button id="save">Save draft</button><button id="issue" type="button">Issue invoice</button>
+<button id="print" type="button" class="secondary">Print / Save PDF</button>
+<a id="mail" class="button secondary" hidden>Open email draft</a>
+<button id="paid" type="button" class="secondary" hidden>Mark paid</button>
+<button id="void" type="button" class="secondary" hidden>Void invoice</button></div>
+</form>
+<section aria-labelledby="saved-title"><div class="section-head"><h2 id="saved-title">Saved invoices</h2><button id="new" class="secondary" type="button">+ New</button></div><ul id="saved"></ul></section>
+</div>
+<section id="preview" aria-labelledby="preview-title">
+<div class="section-head"><h2 id="preview-title">Invoice</h2><span id="state" class="badge"></span></div>
+<p id="p-number"></p>
+<div class="pair"><div><small>FROM</small><div id="p-business"></div></div><div><small>BILL TO</small><div id="p-customer"></div><div id="p-email"></div></div></div>
+<p id="p-dates"></p>
+<table><thead><tr><th scope="col">Item</th><th scope="col">Qty × price</th><th scope="col">Amount</th></tr></thead><tbody id="p-items"></tbody></table>
+<dl class="totals"><div><dt>Subtotal</dt><dd id="p-subtotal"></dd></div><div><dt>Discount</dt><dd id="p-discount"></dd></div><div><dt>Tax</dt><dd id="p-tax"></dd></div><div><dt>Shipping</dt><dd id="p-shipping"></dd></div><div class="total"><dt>Total (USD)</dt><dd id="p-total"></dd></div></dl>
+<div id="p-note-block" hidden><h3>Note</h3><p id="p-note"></p></div>
+<div id="p-payment-block" hidden><h3>How to pay</h3><p id="p-payment"></p></div>
+</section></div></main></body></html>

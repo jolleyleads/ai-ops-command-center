@@ -1,0 +1,22 @@
+main{max-width:77rem}
+.layout{display:grid;grid-template-columns:minmax(0,1.13fr) minmax(0,1fr);gap:1rem;align-items:start}
+#editor,#preview{margin-top:0} #preview{overflow-wrap:anywhere}
+fieldset{padding:0;margin:0 0 1rem;border:0;min-width:0} legend{font-weight:bold;margin-bottom:.8rem}
+.pair,.adjustments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
+.adjustments{grid-template-columns:repeat(3,minmax(0,1fr))}
+.line-item{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.25fr) auto;gap:.45rem;align-items:end}
+.line-item button{margin-bottom:.85rem} .line-item input{min-width:0}
+details{margin:1rem 0;padding:.65rem;border:1px solid #dce1ea;border-radius:.5rem} summary{cursor:pointer;font-weight:650}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.section-head{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.section-head h2{margin:0} .badge{background:#e9effb;color:#174484;border-radius:2rem;padding:.25rem .65rem;font-size:.9rem;text-transform:capitalize}
+#saved{padding:0;list-style:none;margin-bottom:0} #saved li+li{margin-top:.45rem}
+#saved button{width:100%;text-align:left;overflow-wrap:anywhere}
+#p-note,#p-payment{white-space:pre-wrap}
+table{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}
+th,td{padding:.55rem .2rem;border-bottom:1px solid #dce1ea;vertical-align:top} th:first-child{width:42%} th:last-child,td:last-child{text-align:right}
+.totals div{display:flex;justify-content:space-between;gap:1rem;margin:.4rem 0} .total{border-top:1px solid #79889c;padding-top:.45rem;font-size:1.15rem;font-weight:bold}
+#status[data-error="true"]{color:#a31d1d}
+@media(max-width:780px){.layout{display:flex;flex-direction:column}.layout>*{width:100%}}
+@media(max-width:450px){.line-item{grid-template-columns:repeat(2,minmax(0,1fr)) auto}.line-item label:first-child{grid-column:1/-1}.adjustments,.pair{grid-template-columns:1fr}}
+@media print{body{background:white;color:black}.screen{display:none!important}main{padding:0;max-width:none}.layout{display:block}#preview{border:none;padding:0}tr{break-inside:avoid}.badge{border:1px solid #ccc}}
