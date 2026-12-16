@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Click to Call | AutoMake AI</title>
 <link rel="stylesheet" href="/static/call-business.css?v=lead-search-1">
-<script defer src="/static/call-business.js?v=lead-search-1"></script>
+<script defer src="/static/call-business.js?v=hiring-script-2"></script>
 </head>
 <body>
 <main>
@@ -51,7 +51,7 @@
 <label for="phone">Phone number</label>
 <input id="phone" type="tel" inputmode="tel" maxlength="40" required placeholder="757-555-0123">
 <label for="question">What to say</label>
-<textarea id="question" maxlength="600" rows="3" required placeholder="Are you still hiring for this role?"></textarea>
+<textarea id="question" maxlength="5000" rows="12" required placeholder="Are you still hiring for this role?"></textarea>
 <button type="submit">Click to Call</button>
 <p id="error" role="alert" hidden></p>
 </form>
@@ -59,7 +59,7 @@
 <h2 id="review-title" tabindex="-1">Ready to call</h2>
 <p id="recipient"></p>
 <label for="script">What to say</label>
-<textarea id="script" rows="4" readonly></textarea>
+<textarea id="script" rows="12" readonly></textarea>
 <a id="dial" class="button">Open phone dialer</a>
 <p>Your phone app handles the call. You decide whether to dial.</p>
 </section>
