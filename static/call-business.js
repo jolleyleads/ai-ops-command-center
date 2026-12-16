@@ -14,7 +14,13 @@ function callScript(purpose, name, company) {
   const hello = name ? 'Hi, is this ' + name + '? ' : 'Hi, ';
   const place = company ? ' at ' + company : '';
   if (purpose === 'automation') {
-    return hello + 'this is Matthew Jolley. I build software that automates workflows and connects tools through APIs. I’m calling to ask about workflow automation roles' + place + '. Are you hiring for that kind of work right now? Who’s the best person to send my résumé and a short AutoMake AI demo to?';
+    return [
+      'INTRODUCTION — Enthusiasm and familiarity\n' + (name ? 'Hey, ' + name + '! ' : 'Hey! ') + 'How are you doing today? Matthew Jolley here. I’m a local AI and workflow automation engineer, and I understand your company' + (company ? ', ' + company + ',' : '') + ' is looking to expand its automation capabilities. Is that right?',
+      'JUSTIFICATION — Permission to ask questions\nPerfect! The reason I’m reaching out directly is that I specialize in building intelligent automation systems that eliminate repetitive tasks, reduce operational costs and improve productivity. Just so I can determine whether my experience aligns with what your team is looking for, do you mind if I ask you a couple of quick questions?',
+      'DISCOVERY — Declarative questions\n• You’re looking for someone who can develop and integrate automation solutions, correct?\n• What processes are you currently looking to automate?\n• Are you primarily focused on API integrations, intelligent agents or internal business workflows?\n• Ideally, you’re looking for someone who can independently build, deploy and maintain these systems, right?',
+      'PRESENT YOUR VALUE\nThat’s exactly the type of work I specialize in. I’ve developed my own automation platform, AutoMake AI, which incorporates API integrations, intelligent agents, automated research, data enrichment, conditional workflows, CRM integrations and automated task execution. My expertise isn’t limited to understanding automation. I actually build and deploy working solutions designed to save time, reduce manual workloads and improve operational efficiency.',
+      'ASK FOR THE ORDER — Confident, energetic close\nI’ll tell you what' + (name ? ', ' + name : '') + '. Rather than just sending you another résumé, I’d love to demonstrate exactly what I’ve built and show you how my capabilities could benefit your organization. Let’s get 15 minutes on the calendar so I can show you what I bring to the table. Would tomorrow morning or tomorrow afternoon work better for you?'
+    ].join('\n\n');
   }
   if (purpose === 'business') {
     return hello + 'this is Matthew with AutoMake AI. I help businesses respond to new inquiries, follow up on estimates, and book appointments without chasing every lead by hand. Who handles new inquiries' + place + '? If that’s you, could I show you how it works in a quick demo?';
