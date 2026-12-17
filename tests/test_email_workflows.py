@@ -387,3 +387,37 @@ def test_call_contacts_directory_is_owner_only_and_combines_imports(client, monk
     assert client.get(url + '/p-' + 'a' * 64 + '/notes').status_code == 404
     assert app.test_client().get(note_url).status_code == 401
     assert client.post(url).status_code == 405
+
+
+def test_named_call_import_lists_persist_and_do_not_activate(client, monkeypatch):
+    monkeypatch.setattr(oa, '_gmail_send', lambda *a: pytest.fail('Import sent mail'))
+    with client.session_transaction() as sess:
+        sess['operator_auth'] = oa._session_proof()
+    url = '/api/operator/call-contacts'
+    csrf = client.get(url).json['csrf_token']
+    headers = {'X-CSRF-Token': csrf}
+    payload = {'call_list': {'name': 'HVAC prospects', 'purpose': 'business'}, 'contacts': [
+        {'email': 'call@example.com', 'company': 'AC Co', 'phone': '757-555-0108'},
+        {'company': 'AC Co', 'phone': '+1 757 555 0108'},
+        {'company': 'Phone Co', 'phone': '757-555-0111'}
+    ]}
+    assert client.post('/api/chat/email-workflows', json=payload).status_code == 403
+    first = client.post('/api/chat/email-workflows', headers=headers, json=payload)
+    assert first.status_code == 200, first.json
+    list_id = first.json['list_id']
+    retry = client.post('/api/chat/email-workflows', headers=headers, json=payload)
+    assert retry.json['list_id'] == list_id
+    second = client.post('/api/chat/email-workflows', headers=headers, json={
+        'call_list': {'name': 'Hiring', 'purpose': 'automation'},
+        'contacts': [{'email': 'hire@example.com', 'company': 'Hiring Co'}]})
+    assert second.status_code == 200, second.json
+    directory = client.get(url).json
+    lists = {row['id']: row for row in directory['lists']}
+    assert len(lists) == 2
+    assert lists[list_id]['name'] == 'HVAC prospects'
+    assert lists[list_id]['purpose'] == 'business'
+    assert len(lists[list_id]['contact_ids']) == 2
+    assert len(lists[second.json['list_id']]['contact_ids']) == 1
+    assert not set(lists[list_id]['contact_ids']) & set(lists[second.json['list_id']]['contact_ids'])
+    assert jobs.CampaignExecutionJob.query.count() == 0
+    assert app.test_client().get(url).status_code == 401

@@ -44,3 +44,16 @@ def test_find_leads_renders_selectable_results_as_you_type():
     assert "button.addEventListener('click', () => chooseLead(item))" in script
     assert "results.replaceChildren(...rows)" in script
     assert "showSelection(selected)" in script
+
+
+def test_call_page_imports_and_opens_named_lists_without_leaving():
+    page = (ROOT / "static/call-business.html").read_text()
+    script = (ROOT / "static/call-business.js").read_text()
+    assert 'id="call-import"' in page and 'id="call-list"' in page
+    assert 'id="import-file"' in page and 'id="import-preview"' in page
+    assert "parseLeadCsv(await file.text())" in script
+    assert "'/api/chat/email-workflows/pdf-preview'" in script
+    assert "call_list: {name, purpose:" in script
+    assert "loadDirectory(data.list_id)" in script
+    assert "listedContacts().filter" in script
+    assert "/api/chat/email-workflows/activate" not in script

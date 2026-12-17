@@ -107,6 +107,16 @@ class ImportedPhoneContact(db.Model):
         return {'phone': self.phone, 'company': self.company, 'name': self.name}
 
 
+class CallLeadList(db.Model):
+    __tablename__ = 'call_lead_list'
+    id = db.Column(db.String(64), primary_key=True)
+    workspace_id = db.Column(db.String(96), nullable=False, index=True)
+    name = db.Column(db.String(120), nullable=False)
+    purpose = db.Column(db.String(32), nullable=False)
+    contact_keys = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 class ProspectCallNotes(db.Model):
     __tablename__ = 'prospect_call_notes'
     workspace_id = db.Column(db.String(96), primary_key=True)
@@ -250,7 +260,7 @@ def call_contacts():
             digits = digits[1:]
         return (digits, company.casefold().strip(), name.casefold().strip())
 
-    contacts, represented = [], set()
+    contacts, represented, aliases = [], {}, {}
     for contact_id, email, name, phone, company, lead_name, lead_company, evidence, purpose in rows:
         if not phone and evidence:
             try:
@@ -265,7 +275,7 @@ def call_contacts():
         company = company or (lead_company if lead_company != 'Email contact' else '') or ''
         phone = phone or ''
         if phone:
-            represented.add(identity(phone, company, name))
+            represented.setdefault(identity(phone, company, name), 'e-' + contact_id)
         contacts.append(dict(id="e-" + contact_id, email=email, name=name, phone=phone, company=company,
                              purpose={'job': 'automation', 'partner': 'business'}.get(purpose, '')))
 
@@ -273,11 +283,18 @@ def call_contacts():
         name, company, phone = row.name or '', row.company or '', row.phone
         key = identity(phone, company, name)
         if key not in represented:
-            represented.add(key)
+            represented[key] = 'p-' + row.id
             contacts.append(dict(id='p-' + row.id, email='', name=name, phone=phone, company=company, purpose=''))
+        aliases['p-' + row.id] = represented[key]
 
     contacts.sort(key=lambda item: (item['company'] or item['name'] or item['email'] or item['phone']).casefold())
-    return jsonify(ok=True, contacts=contacts, csrf_token=oa._csrf_token())
+    available = {item['id'] for item in contacts}
+    lists = []
+    for row in CallLeadList.query.filter_by(workspace_id=OWNER).order_by(CallLeadList.created_at.desc()).all():
+        keys = list(dict.fromkeys(aliases.get(key, key) for key in json.loads(row.contact_keys)))
+        lists.append(dict(id=row.id, name=row.name, purpose=row.purpose,
+                          contact_ids=[key for key in keys if key in available]))
+    return jsonify(ok=True, contacts=contacts, lists=lists, csrf_token=oa._csrf_token())
 
 
 @app.route('/api/operator/call-contacts/<key>/notes', methods=['GET', 'PUT'])
@@ -340,6 +357,14 @@ def email_workflow_contacts():
         supplied = [{'email': email} for email in data['emails']]
     if not isinstance(supplied, list) or not 1 <= len(supplied) <= 100:
         return jsonify(ok=False, error='Add between 1 and 100 contacts at a time.'), 400
+    call_list = data.get('call_list')
+    if call_list is not None:
+        if (not oa._operator_session_authorized() or not oa._csrf_ok()):
+            return jsonify(ok=False, error='Sign in again before importing call leads.'), 403
+        if (not isinstance(call_list, dict) or not isinstance(call_list.get('name'), str)
+                or not 1 <= len(call_list['name'].strip()) <= 120
+                or call_list.get('purpose') not in {'automation', 'business', 'custom'}):
+            return jsonify(ok=False, error='Enter a list name and call purpose.'), 400
     intro = data.get('introduction')
     if intro is not None:
         if (not isinstance(intro, dict) or intro.get('purpose') not in {'job','partner','custom'}
@@ -413,7 +438,16 @@ def email_workflow_contacts():
             db.session.merge(ImportedPhoneContact(id=key, workspace_id=OWNER, phone=details['phone'],
                                                  company=details['company'], name=details['name']))
             db.session.commit()
-    return jsonify(ok=True, contacts=rows, message='Contacts added and ready to review.')
+    list_id = None
+    if call_list is not None:
+        keys = sorted(['e-' + row['id'] for row in rows] + ['p-' + key for key in phones])
+        name, purpose = call_list['name'].strip(), call_list['purpose']
+        list_id = hashlib.sha256(json.dumps([OWNER, name, purpose, keys]).encode()).hexdigest()
+        if not db.session.get(CallLeadList, list_id):
+            db.session.add(CallLeadList(id=list_id, workspace_id=OWNER, name=name,
+                                      purpose=purpose, contact_keys=json.dumps(keys)))
+            db.session.commit()
+    return jsonify(ok=True, contacts=rows, list_id=list_id, message='Contacts added and ready to review.')
 
 
 @app.get('/api/chat/email-workflows/<contact_id>/preview')

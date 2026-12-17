@@ -33,3 +33,14 @@ button:disabled { opacity: .55; cursor: default; }
 .lead-result span:empty { display: none; }
 .lead-result:hover, .lead-result:focus-visible { background: #e9effb; }
 .lead-result:focus-visible { outline: 2px solid #174eb4; outline-offset: -2px; }
+
+#call-import { border: 1px solid #dce1ea; border-radius: 10px; padding: .8rem; margin: 0 0 1rem; }
+#call-import summary { font-weight: 700; cursor: pointer; color: #174eb4; }
+#call-import p { font-size: .875rem; }
+#import-preview { max-height: 24rem; overflow: auto; margin-bottom: .8rem; }
+.import-row { background: #f5f7fa; border-radius: 8px; padding: .65rem; margin-bottom: .5rem; }
+.import-row label { font-size: .85rem; }
+.import-row input { margin-bottom: .4rem; }
+.import-row input[type=checkbox] { width: auto; margin-right: .45rem; }
+#import-status { overflow-wrap: anywhere; }
+#import-status:empty { display: none; }

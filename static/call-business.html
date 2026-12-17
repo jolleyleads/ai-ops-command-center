@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Click to Call | AutoMake AI</title>
-<link rel="stylesheet" href="/static/call-business.css?v=lead-search-1">
-<script defer src="/static/call-business.js?v=hiring-script-2"></script>
+<link rel="stylesheet" href="/static/call-business.css?v=lead-import-1">
+<script defer src="/static/call-business.js?v=lead-import-1"></script>
 </head>
 <body>
 <main>
@@ -17,6 +17,21 @@
 <h2 id="directory-title">Imported leads</h2>
 <p id="directory-status" role="status">Loading your imported leads…</p>
 <div id="directory" hidden>
+<details id="call-import">
+<summary>＋ Import Leads</summary>
+<p>Import a PDF or CSV, review the contacts, then save a named call list. No calls or emails are sent.</p>
+<label for="import-file">Lead file</label>
+<input id="import-file" type="file" accept=".pdf,.csv,application/pdf,text/csv">
+<label for="import-name">List name</label>
+<input id="import-name" maxlength="120" placeholder="Hampton Roads prospects">
+<label for="import-purpose">Call script for this list</label>
+<select id="import-purpose"><option value="business">Business inquiry</option><option value="automation">Automation job inquiry</option><option value="custom">Write your own</option></select>
+<div id="import-preview" hidden></div>
+<button id="save-import" type="button" disabled>Save and open call list</button>
+<p id="import-status" role="status"></p>
+</details>
+<label for="call-list">Active lead list</label>
+<select id="call-list"><option value="">All imported leads</option></select>
 <label for="lead-filter">Find Leads</label>
 <input id="lead-filter" type="search" autocomplete="off" placeholder="Name, company, phone or email" aria-controls="lead-results" aria-describedby="lead-count">
 <p id="lead-count" role="status"></p>

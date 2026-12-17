@@ -28,7 +28,43 @@ function callScript(purpose, name, company) {
   return '';
 }
 
-if (typeof module === 'object') module.exports = { normalizeCallNumber, callScript };
+// Read quoted CSV cells (including embedded commas and newlines).
+function parseLeadCsv(text) {
+  const rows = [], fields = [];
+  let value = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { value += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else value += c;
+    } else if (c === '"' && value === '') quoted = true;
+    else if (c === ',') { fields.push(value); value = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      fields.push(value); rows.push(fields.splice(0)); value = '';
+    } else value += c;
+  }
+  if (quoted) throw new Error('CSV has an unclosed quoted field.');
+  fields.push(value); rows.push(fields);
+  const header = (rows.shift() || []).map(x => x.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  const aliases = {
+    name: ['name','contact','contactname','fullname','decisionmaker','decisionmakername','recruiter','hiringmanager'],
+    company: ['company','companyname','business','businessname','employer','organization','organisation'],
+    phone: ['phone','phonenumber','telephone','mobile','mainphone','businessphone','contactphone','directphone','phoneverified'],
+    email: ['email','emailaddress','businessemail','contactemail','directemail','verifiedemail']
+  };
+  const positions = Object.fromEntries(Object.entries(aliases).map(([key, names]) =>
+    [key, header.findIndex(h => names.includes(h))]));
+  if (positions.phone < 0 && positions.email < 0) throw new Error('CSV needs a Phone or Email column.');
+  const contacts = rows.filter(row => row.some(cell => cell.trim())).map(row =>
+    Object.fromEntries(Object.entries(positions).map(([key, pos]) => [key, (row[pos] || '').trim()])));
+  if (!contacts.length || contacts.length > 100) throw new Error('Import 1–100 contacts per file.');
+  return contacts;
+}
+
+if (typeof module === 'object') module.exports = { normalizeCallNumber, callScript, parseLeadCsv };
 if (typeof document !== 'undefined') {
   const get = id => document.getElementById(id);
   const form = get('call-form');
@@ -50,7 +86,20 @@ if (typeof document !== 'undefined') {
   let selectionVersion = 0;
   const status = get('directory-status');
   const params = new URLSearchParams(window.location.hash.slice(1));
-  let contacts = [];
+  let contacts = [], leadLists = [];
+  const listPicker = get('call-list');
+  const importFile = get('import-file');
+  const importPreview = get('import-preview');
+  const importStatus = get('import-status');
+  const importSave = get('save-import');
+  let importing = false, previewRows = [];
+  function activeList() { return leadLists.find(list => list.id === listPicker.value); }
+  function listedContacts() {
+    const list = activeList();
+    if (!list) return contacts;
+    const ids = new Set(list.contact_ids);
+    return contacts.filter(item => ids.has(item.id));
+  }
   let selected = null;
   phone.value = (params.get('phone') || '').slice(0, 40);
   business.value = (params.get('business') || '').slice(0, 120);
@@ -66,7 +115,7 @@ if (typeof document !== 'undefined') {
     resetReview();
   }
   const leadCount = get('lead-count');
-  const resultLimit = 12;
+  const resultLimit = 100;
   function leadLabel(item) {
     return item.name || item.company || item.phone || item.email || 'Unnamed lead';
   }
@@ -74,7 +123,7 @@ if (typeof document !== 'undefined') {
     const query = filter.value.trim().toLowerCase().replace(/\s+/g, ' ');
     const digits = query.replace(/\D/g, '');
     const phoneQuery = digits.length > 0 && /^[\d+(). -]+$/.test(query);
-    const matches = contacts.filter(item => {
+    const matches = listedContacts().filter(item => {
       const label = [item.name, item.company, item.phone, item.email].filter(Boolean).join(' ').toLowerCase();
       return !query || query.split(' ').every(part => label.includes(part)) ||
         (phoneQuery && String(item.phone || '').replace(/\D/g, '').includes(digits));
@@ -107,6 +156,21 @@ if (typeof document !== 'undefined') {
     leadCount.textContent = 'Selected: ' + leadLabel(item);
     get('prospect-title').focus();
   }
+  listPicker.addEventListener('change', () => {
+    if (selected && !notes.disabled && notes.value !== savedText &&
+        !window.confirm('Switch lists without saving these notes?')) {
+      listPicker.value = listPicker.dataset.previous || '';
+      return;
+    }
+    listPicker.dataset.previous = listPicker.value;
+    selectionVersion++;
+    selected = null;
+    prospect.hidden = true;
+    phone.value = business.value = filter.value = '';
+    if (activeList()) purpose.value = activeList().purpose;
+    fillScript();
+    renderResults();
+  });
   filter.addEventListener('input', renderResults);
   filter.addEventListener('focus', renderResults);
   filter.addEventListener('keydown', event => {
@@ -167,7 +231,7 @@ if (typeof document !== 'undefined') {
     }
   });
   async function chooseLead(item) {
-    if (filter.disabled) return;
+    if (filter.disabled || importing) return;
     if (selected === item && !notes.disabled) {
       showSelection(item);
       return;
@@ -181,7 +245,7 @@ if (typeof document !== 'undefined') {
     business.value = selected?.company || '';
     savedText = notes.value = '';
     notes.disabled = save.disabled = true;
-    if (selected?.purpose) purpose.value = selected.purpose;
+    if (activeList()?.purpose || selected?.purpose) purpose.value = activeList()?.purpose || selected.purpose;
     fillScript();
     if (!selected) return;
     ['name', 'company', 'phone', 'email'].forEach(field => {
@@ -209,7 +273,7 @@ if (typeof document !== 'undefined') {
   form.addEventListener('input', resetReview);
   fillScript();
 
-  async function loadDirectory() {
+  async function loadDirectory(preferredList) {
     try {
       const response = await fetch('/api/operator/call-contacts', {method: 'GET', credentials: 'same-origin', cache: 'no-store'});
       if ([401, 403].includes(response.status)) {
@@ -220,17 +284,110 @@ if (typeof document !== 'undefined') {
       const data = await response.json();
       csrfToken = data.csrf_token;
       contacts = data.contacts;
-      if (!contacts.length) {
-        status.textContent = 'No imported leads yet. Use Import Leads in AutoMake to add contacts.';
-        return;
-      }
+      leadLists = data.lists || [];
+      const previous = preferredList ?? listPicker.value;
+      listPicker.replaceChildren(new Option('All imported leads (' + contacts.length + ')', ''));
+      leadLists.forEach(list => listPicker.add(new Option(list.name + ' (' + list.contact_ids.length + ')', list.id)));
+      listPicker.value = preferredList !== undefined || previous ? previous : (leadLists[0]?.id || '');
+      if (activeList() && !selected && !phone.value) { purpose.value = activeList().purpose; fillScript(); }
+      listPicker.dataset.previous = listPicker.value;
       status.hidden = true;
       get('directory').hidden = false;
       renderResults();
+      return true;
     } catch {
+      status.hidden = false;
       status.textContent = 'Couldn’t load your leads. Refresh to retry, or enter a number below.';
     }
   }
+  async function importRequest(path, body, json = false) {
+    const headers = {'X-CSRF-Token': csrfToken};
+    if (json) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, {method: 'POST', credentials: 'same-origin', headers, body});
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Import failed. Try again.');
+    return data;
+  }
+  function setImportBusy(busy) {
+    importing = busy;
+    importFile.disabled = busy;
+    get('import-name').disabled = get('import-purpose').disabled = busy;
+    importPreview.querySelectorAll('input').forEach(input => { input.disabled = busy; });
+    importSave.disabled = busy || !previewRows.length;
+    listPicker.disabled = busy;
+  }
+  function showPreview(rows) {
+    previewRows = rows.map(row => ({...row, include: true}));
+    importPreview.replaceChildren();
+    previewRows.forEach((row, index) => {
+      const card = document.createElement('div');
+      card.className = 'import-row';
+      const include = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox'; checkbox.checked = true;
+      checkbox.addEventListener('change', () => { row.include = checkbox.checked; });
+      include.append(checkbox, 'Include lead ' + (index + 1));
+      card.append(include);
+      for (const [field, label, max] of [['name','Name',300],['company','Company',300],['phone','Phone',80],['email','Email',254]]) {
+        const wrapper = document.createElement('label');
+        wrapper.textContent = label;
+        const input = document.createElement('input');
+        input.type = field === 'phone' ? 'tel' : field === 'email' ? 'email' : 'text';
+        input.maxLength = max; input.value = row[field] || '';
+        input.addEventListener('input', () => { row[field] = input.value; });
+        wrapper.append(input); card.append(wrapper);
+      }
+      importPreview.append(card);
+    });
+    importPreview.hidden = !previewRows.length;
+  }
+  importFile.addEventListener('change', async () => {
+    const file = importFile.files[0];
+    if (!file || importing) return;
+    if (previewRows.length && !window.confirm('Replace the current unsaved import preview?')) { importFile.value = ''; return; }
+    if (file.size > 5 * 1024 * 1024) { importStatus.textContent = 'Choose a file up to 5 MB.'; importFile.value = ''; return; }
+    setImportBusy(true); importStatus.textContent = 'Reading your lead file…';
+    try {
+      let rows;
+      if (/\.csv$/i.test(file.name)) rows = parseLeadCsv(await file.text());
+      else if (/\.pdf$/i.test(file.name)) {
+        const form = new FormData(); form.append('pdf', file);
+        rows = (await importRequest('/api/chat/email-workflows/pdf-preview', form)).contacts;
+      } else throw new Error('Choose a PDF or CSV file.');
+      showPreview(rows);
+      get('import-name').value = file.name.replace(/\.[^.]+$/, '').slice(0,120);
+      importStatus.textContent = rows.length + ' contacts extracted. Check the details and select the leads you want.';
+    } catch (e) { importStatus.textContent = e.message; }
+    finally { importFile.value = ''; setImportBusy(false); }
+  });
+  importSave.addEventListener('click', async () => {
+    if (importing || filter.disabled) return;
+    const name = get('import-name').value.trim();
+    const rows = previewRows.filter(row => row.include).map(({include, ...row}) => row);
+    if (!name || !rows.length) { importStatus.textContent = 'Enter a list name and select at least one contact.'; return; }
+    if (rows.some(row => !row.phone?.trim() && !row.email?.trim())) { importStatus.textContent = 'Each selected contact needs a phone or email. Edit or uncheck incomplete rows.'; return; }
+    if (selected && !notes.disabled && notes.value !== savedText && !window.confirm('Switch lists without saving these notes?')) return;
+    setImportBusy(true); importStatus.textContent = 'Saving contacts…';
+    const wasNotesDisabled = notes.disabled;
+    notes.disabled = save.disabled = true;
+    try {
+      const data = await importRequest('/api/chat/email-workflows', JSON.stringify({
+        contacts: rows, call_list: {name, purpose: get('import-purpose').value}
+      }), true);
+      if (!data.list_id) throw new Error('List could not be saved. Retry.');
+      selectionVersion++; selected = null; prospect.hidden = true;
+      notes.disabled = save.disabled = true;
+      phone.value = business.value = filter.value = '';
+      showPreview([]);
+      if (await loadDirectory(data.list_id)) {
+        importStatus.textContent = 'Saved and opened ' + name + '. Select a lead below to call.';
+      } else { importStatus.textContent = 'List saved. Refresh the page to reopen it.'; }
+    } catch (e) { importStatus.textContent = e.message; }
+    finally {
+      if (selected) { notes.disabled = wasNotesDisabled; save.disabled = notes.disabled || notes.value === savedText; }
+      setImportBusy(false);
+    }
+  });
   loadDirectory();
 
   form.addEventListener('submit', event => {
