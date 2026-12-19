@@ -26,6 +26,9 @@ class ResearchJob(db.Model):
     finished_at=db.Column(db.DateTime)
 
 
+FINDER_PREFIX = "lead-finder:"
+
+
 class ResearchRequest(db.Model):
     __tablename__='research_request'
     key=db.Column(db.String(128),primary_key=True)
@@ -82,7 +85,8 @@ def process_next_research_job():
             if owned_request(job.prompt_text):
                 from workspace_security import ResourceOwnership, OWNER
                 ownership=db.session.get(ResourceOwnership,('research',job.id))
-                save_owned=bool(ownership and ownership.workspace_id==OWNER)
+                finder = ResearchRequest.query.filter(ResearchRequest.job_id == job.id, ResearchRequest.key.startswith(FINDER_PREFIX)).first()
+                save_owned=bool(ownership and ownership.workspace_id==OWNER and not finder)
                 result,stage,error=run_owned_research({'query':job.prompt_text,'territory':job.location,
                     'target_count':job.target_count,'offer':''},save_contacts=save_owned)
                 if error:raise ContactResearchUnavailable(error)
@@ -127,7 +131,17 @@ def kick_worker():
 
 @app.route("/api/research/jobs",methods=["POST"])
 def create_research_job():
+    return _create_research_job()
+
+
+def _create_research_job(finder=False):
     data=request.get_json(silent=True) or {}
+    if not isinstance(data, dict):return jsonify({"error":"Invalid search."}),400
+    if finder:
+        category=str(data.get("category") or "").strip()[:120]
+        location=str(data.get("location") or "").strip()[:120]
+        if not category or not location:return jsonify({"error":"Enter both a business type and location."}),400
+        data={**data,"location":location,"query":f"Find {category} businesses in {location} with decision makers, public business email addresses and phone numbers."}
     query=str(data.get("query") or data.get("prompt") or "").strip()[:1000]
     if not query:return jsonify({"error":"Enter a search inquiry."}),400
     try:target=target_count_from_prompt(query,data.get("target_count"))
@@ -135,7 +149,8 @@ def create_research_job():
     from workspace_security import claim, research_workspace
     workspace=research_workspace(create=True)
     request_key=request.headers.get('Idempotency-Key','').strip()
-    if len(request_key)>128:return jsonify({'error':'Invalid request key.'}),400
+    if request_key.startswith(FINDER_PREFIX) or len(request_key)>(96 if finder else 128) or (finder and not request_key):return jsonify({'error':'Invalid request key.'}),400
+    if finder:request_key=FINDER_PREFIX+request_key
     fingerprint=hashlib.sha256(json.dumps([query,str(data.get('location') or '').strip()[:200],target]).encode()).hexdigest()
     existing=db.session.get(ResearchRequest,request_key) if request_key else None
     if existing:
@@ -152,7 +167,7 @@ def create_research_job():
     except Exception as exc:
         from sqlalchemy.exc import IntegrityError
         db.session.rollback()
-        if isinstance(exc,IntegrityError) and request_key and db.session.get(ResearchRequest,request_key):return create_research_job()
+        if isinstance(exc,IntegrityError) and request_key and db.session.get(ResearchRequest,request_key):return _create_research_job(finder)
         raise
     job_id=job.id
     kick_worker()
@@ -180,3 +195,23 @@ def cancel_research_job(job_id):
     if job.status in {'queued','running'}:
         job.status='cancelled';job.error='Research cancelled';job.finished_at=datetime.utcnow();db.session.commit()
     return jsonify({'job_id':job.id,'status':job.status})
+
+
+@app.route('/api/operator/lead-finder', methods=['GET','POST'])
+def lead_finder():
+    """Owner-only, read-only research until the owner explicitly imports results."""
+    from workspace_security import current_workspace, OWNER
+    from outreach_automation import _operator_session_authorized, _csrf_token
+    if not _operator_session_authorized() or current_workspace() != OWNER:
+        return jsonify(error='Sign in to your AutoMake owner workspace.'),401
+    if request.method == 'POST':
+        return _create_research_job(finder=True)
+    runs = (ResearchJob.query.join(ResearchRequest, ResearchRequest.job_id == ResearchJob.id)
+        .filter(ResearchRequest.workspace_id == OWNER, ResearchRequest.key.startswith(FINDER_PREFIX))
+        .order_by(ResearchJob.created_at.desc(),ResearchJob.id.desc()).limit(25).all())
+    response = jsonify(ok=True,csrf_token=_csrf_token(),runs=[
+        dict(id=job.id,query=job.prompt_text,location=job.location,status=job.status,
+             count=job.target_count,created_at=job.created_at.isoformat()+'Z')
+        for job in runs])
+    response.headers['Cache-Control']='no-store'
+    return response
