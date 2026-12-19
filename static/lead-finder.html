@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lead Finder | AutoMake AI</title>
+<link rel="stylesheet" href="/static/call-business.css?v=lead-import-1">
+<link rel="stylesheet" href="/static/lead-finder.css?v=1">
+<script defer src="/static/lead-finder.js?v=1"></script>
+</head>
+<body><main>
+<a href="/chat-operator">← Back to AutoMake AI</a>
+<h1>Lead Finder</h1>
+<p>Find public business contacts, review the sources, and save the leads you want to call.</p>
+<p id="access-message" role="status">Checking workspace access…</p>
+<div id="finder" class="call-layout" hidden>
+<div>
+<form id="search-form">
+<h2>New business search</h2>
+<label for="category">Business type</label>
+<input id="category" maxlength="120" required placeholder="Electricians">
+<label for="location">Location</label>
+<input id="location" maxlength="120" required placeholder="Hampton Roads, VA">
+<label for="count">Maximum results</label>
+<select id="count"><option>5</option><option selected>10</option><option>15</option><option>20</option></select>
+<button id="start" type="submit">Run search</button>
+<p id="start-status" role="status"></p>
+</form>
+<section aria-labelledby="history-label">
+<h2 id="history-label">Run history</h2>
+<ul id="runs"></ul>
+<p id="empty-history">No searches yet.</p>
+</section>
+</div>
+<section aria-labelledby="results-label">
+<h2 id="results-label">Review results</h2>
+<p id="run-status" role="status">Run a search or open a previous run.</p>
+<button id="rerun" class="secondary" type="button" hidden>Use these search settings</button>
+<ul id="results"></ul>
+<form id="save-form" hidden>
+<label for="list-name">New call list name</label>
+<input id="list-name" required maxlength="120">
+<button id="save" type="submit">Save selected to Click to Call</button>
+<p id="save-status" role="status"></p>
+<a id="open-list" class="button" hidden>Open call list</a>
+</form>
+</section>
+</div></main></body></html>

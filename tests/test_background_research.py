@@ -170,3 +170,40 @@ def test_search_only_acceptance_creates_job_without_mailbox_access(env,monkeypat
     job=jobs.db.session.get(jobs.ResearchJob,state["research_job_id"])
     job.status="completed";job.result_json=json.dumps({"results":[],"verified_count":0,"target_met":False});jobs.db.session.commit()
     assert smoke.run_configured_smoke()["completed"]
+
+
+def test_finder_keeps_research_separate_until_explicit_call_list_import(env,monkeypatch):
+    import outreach_automation as oa
+    from src import owned_research, email_workflows
+    from unittest.mock import Mock
+
+    client=jobs.app.test_client()
+    url='/api/operator/lead-finder'
+    assert client.get(url).status_code==401
+    monkeypatch.setattr(oa,'_operator_session_authorized',lambda:True)
+    state=client.get(url)
+    assert state.status_code==200 and state.json['runs']==[]
+    payload={'category':'electricians','location':'Hampton Roads, VA','target_count':5}
+    headers={'Idempotency-Key':'test-finder','X-CSRF-Token':state.json['csrf_token']}
+    assert client.post(url,json=payload,headers={'Idempotency-Key':'test-finder'}).status_code==403
+    assert client.post('/api/research/jobs',json={'query':'Find businesses'},headers={'Idempotency-Key':'lead-finder:test-finder'}).status_code==400
+    run=client.post(url,json=payload,headers=headers)
+    assert run.status_code==202,run.json
+    assert client.post(url,json=payload,headers=headers).json['job_id']==run.json['job_id']
+    assert client.post(url,json={**payload,'location':'Norfolk'},headers=headers).status_code==409
+    assert client.get(url).json['runs'][0]['location']=='Hampton Roads, VA'
+    fake=Mock(return_value=({'discovery':{'results':[{'company':'Example Electric','contact_phone':'757-555-0142','website':'https://example.com'}]}},None,None))
+    monkeypatch.setattr(owned_research,'run',fake)
+    monkeypatch.setattr(oa,'_gmail_send',lambda *a:pytest.fail('Finder sent mail'))
+    assert jobs.process_next_research_job()['ok']
+    assert fake.call_args.kwargs['save_contacts'] is False
+    assert email_workflows.EmailWorkflowContact.query.count()==0
+    assert client.get(run.json['poll_url']).json['result']['discovery']['results'][0]['company']=='Example Electric'
+    saved=client.post('/api/chat/email-workflows',headers=headers,json={'contacts':[{'company':'Example Electric','phone':'757-555-0142'}, {'company':'Another Electric','email':'owner@example.org'}],'call_list':{'name':'Finder test','purpose':'business'}})
+    assert saved.status_code==200,saved.json
+    assert saved.json['list_id']
+    assert email_workflows.ImportedPhoneContact.query.count()==1
+    directory=client.get("/api/operator/call-contacts").json
+    assert directory["lists"][0]["id"]==saved.json["list_id"]
+    assert any(contact["phone"]=="757-555-0142" for contact in directory["contacts"])
+    assert any(contact["email"]=="owner@example.org" for contact in directory["contacts"])

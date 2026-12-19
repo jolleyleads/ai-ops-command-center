@@ -388,7 +388,8 @@ if (typeof document !== 'undefined') {
       setImportBusy(false);
     }
   });
-  loadDirectory();
+  const linkedList = new URLSearchParams(window.location.search).get("list");
+  loadDirectory(linkedList || undefined);
 
   form.addEventListener('submit', event => {
     event.preventDefault();
