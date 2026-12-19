@@ -20,10 +20,32 @@ function finderRows(result) {
       personSource: safe(item.decision_maker_source_url),
       emailStatus: item.contact_check?.mailbox_verified ? 'Mailbox verified by provider' : 'Mailbox not verified',
     };
-    const key = row.email.toLowerCase() || row.phone.replace(/\D/g, '') || row.company.toLowerCase();
-    if (!key || seen.has(key)) return [];
+    const people = Array.isArray(item.decision_makers) ? item.decision_makers : [];
+    const named = people.flatMap(person => {
+      if (!person || !safe(person.name) || !safe(person.source_url)) return [];
+      const email = safe(person.email), phone = safe(person.direct_phone);
+      if (!email && !phone) return [];
+      const evidence = safe(person.source_url);
+      return [{
+        company: row.company, name: safe(person.name), role: safe(person.role),
+        email, phone, phoneType: 'Direct number', url: row.url,
+        personSource: evidence, emailSource: email ? evidence : '',
+        phoneSource: phone ? evidence : '',
+        emailStatus: email && email.toLowerCase() === row.email.toLowerCase()
+          ? row.emailStatus : 'Mailbox not verified',
+      }];
+    });
+    // Prefer individual evidence over a shared line for the same named contact.
+    const covered = named.some(person =>
+      (row.email && person.email.toLowerCase() === row.email.toLowerCase()) ||
+      (!row.email && person.phone && person.phone.replace(/\D/g, '') === row.phone.replace(/\D/g, '')));
+    return [...named, ...(!covered && (row.email || row.phone || !named.length) ? [row] : [])];
+  }).filter(row => {
+    const number = row.phone.replace(/\D/g, '');
+    const key = row.email.toLowerCase() || (number && number+'|'+row.company.toLowerCase()+'|'+row.name.toLowerCase()) || row.company.toLowerCase();
+    if (!key || seen.has(key)) return false;
     seen.add(key);
-    return [row];
+    return true;
   });
 }
 
@@ -90,7 +112,7 @@ if (typeof document !== 'undefined') {
         if (box.checked) selected.add(index); else selected.delete(index);
         get('save').disabled = !selected.size;
       });
-      label.append(box, node('strong',row.company || row.name || 'Business contact'));
+      label.append(box, node('strong',[row.company, row.name].filter(Boolean).join(' · ') || 'Business contact'));
       li.append(label);
       if (row.name) li.append(node('p', [row.name, row.role].filter(Boolean).join(' · ')));
       if (row.phone) li.append(node('p', row.phoneType+': '+row.phone));
