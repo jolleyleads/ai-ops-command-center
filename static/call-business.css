@@ -44,3 +44,21 @@ button:disabled { opacity: .55; cursor: default; }
 .import-row input[type=checkbox] { width: auto; margin-right: .45rem; }
 #import-status { overflow-wrap: anywhere; }
 #import-status:empty { display: none; }
+
+/* The reference sits beside the unchanged calling terminal. */
+.call-sidebar { min-width: 0; }
+#call-pricing h2 { font-size: 1.15rem; margin-bottom: .25rem; }
+.pricing-caption, #pricing-status { color: #444c5e; font-size: .875rem; }
+.pricing-scroll { overflow: auto; max-height: 28rem; border: 1px solid #dce1ea; border-radius: 8px; }
+.pricing-table { width: 100%; border-collapse: collapse; font-size: .85rem; line-height: 1.35; }
+.pricing-table th, .pricing-table td { padding: .5rem .35rem; border-bottom: 1px solid #dce1ea; text-align: left; vertical-align: top; }
+.pricing-table th { position: sticky; top: 0; background: #e9effb; color: #174484; }
+.pricing-table td:nth-child(n+2) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pricing-table small { display: block; margin-top: .2rem; color: #444c5e; }
+.pricing-table tr.bundle td { background: #eef7f6; font-weight: 650; }
+#pricing-editor { margin-top: .7rem; }
+#pricing-editor summary { color: #174eb4; font-weight: 650; cursor: pointer; }
+#pricing-editor p { font-size: .85rem; }
+#pricing-editor button { margin: .2rem .1rem .2rem 0; }
+#pricing-text { font-family: inherit; font-size: .85rem; }
+@media (max-width: 700px) { .pricing-scroll { max-height: 16rem; } }

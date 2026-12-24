@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Click to Call | AutoMake AI</title>
-<link rel="stylesheet" href="/static/call-business.css?v=lead-import-1">
+<link rel="stylesheet" href="/static/call-business.css?v=pricing-1">
+<script defer src="/static/call-pricing.js?v=1"></script>
 <script defer src="/static/call-business.js?v=lead-import-2"></script>
 </head>
 <body>
@@ -13,6 +14,7 @@
 <h1>Click to Call</h1>
 <p>Check the number and prep what you want to say. Your iPhone’s Phone app handles the call.</p>
 <div class="call-layout">
+<div class="call-sidebar">
 <section class="directory-card" aria-labelledby="directory-title">
 <h2 id="directory-title">Imported leads</h2>
 <p id="directory-status" role="status">Loading your imported leads…</p>
@@ -39,6 +41,29 @@
 
 </div>
 </section>
+<section id="call-pricing" aria-labelledby="pricing-title">
+<h2 id="pricing-title">Pricing &amp; deliverables</h2>
+<p class="pricing-caption">Fixed prices in USD per client, per location. Private quoting reference.</p>
+<p id="pricing-status" role="status">Loading your saved price sheet…</p>
+<div id="pricing-workspace" hidden>
+<div class="pricing-scroll" tabindex="0" aria-label="Price sheet">
+<table class="pricing-table">
+<thead><tr><th scope="col">Deliverable</th><th scope="col">Setup</th><th scope="col">Monthly</th></tr></thead>
+<tbody id="pricing-rows"></tbody>
+</table>
+</div>
+<p id="pricing-terms" class="pricing-caption"></p>
+<details id="pricing-editor">
+<summary>Edit / save price sheet</summary>
+<p>One line per deliverable: name | setup | monthly | scope. Review changes before saving.</p>
+<label for="pricing-text">Price sheet</label>
+<textarea id="pricing-text" rows="10" maxlength="11000" spellcheck="false"></textarea>
+<button type="button" id="pricing-preview" class="secondary">Preview</button>
+<button type="button" id="pricing-save">Save private price sheet</button>
+</details>
+</div>
+</section>
+</div>
 <div class="terminal">
 <section id="prospect" hidden aria-labelledby="prospect-title">
 <h2 id="prospect-title" tabindex="-1">Prospect terminal</h2>
