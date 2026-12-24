@@ -13,6 +13,7 @@ from email.utils import parseaddr
 from typing import Any, Dict
 
 import requests
+from src.recovery_policy import gmail_request
 from flask import jsonify
 
 import outreach_automation as oa
@@ -44,7 +45,7 @@ def _gmail_send_identified(to_email: str, subject: str, body: str, *, command_ke
             msg.add_attachment(attachment, maintype="application", subtype="pdf", filename=FILENAME)
         raw=base64.urlsafe_b64encode(msg.as_bytes()).decode().rstrip("=");payload={"raw":raw}
         if thread_id: payload["threadId"]=thread_id
-        response=requests.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",headers={"Authorization":f"Bearer {token}","Content-Type":"application/json"},json=payload,timeout=30)
+        response=gmail_request(requests.post,"https://gmail.googleapis.com/gmail/v1/users/me/messages/send",write=True,headers={"Authorization":f"Bearer {token}","Content-Type":"application/json"},json=payload,timeout=30)
         if not response.ok:return {"ok":False,"error":f"Gmail error {response.status_code}: {response.text[:500]}","message_identity":identity}
         data=response.json();return {"ok":True,"message_id":data.get("id"),"thread_id":data.get("threadId") or thread_id,"message_identity":identity,"raw":data}
     except Exception as exc:return {"ok":False,"error":oa._clean(exc,1000),"message_identity":_message_identity(command_key)}
@@ -73,12 +74,12 @@ def gmail_reconciliation_proof(cmd):
     recipient=normalize_email(payload.get("recipient"));subject=str(payload.get("subject") or "");identity=_message_identity(cmd.idempotency_key)
     try:
         token=gmail_access_token();headers={"Authorization":f"Bearer {token}"};q=f'in:sent rfc822msgid:{identity}'
-        response=requests.get("https://gmail.googleapis.com/gmail/v1/users/me/messages",headers=headers,params={"q":q,"maxResults":10},timeout=30)
+        response=gmail_request(requests.get,"https://gmail.googleapis.com/gmail/v1/users/me/messages",headers=headers,params={"q":q,"maxResults":10},timeout=30)
         if not response.ok:return {"ok":False,"outcome":"inconclusive","source":"gmail_messages_list","query":q,"http_status":response.status_code,"error":response.text[:500]}
         rows=response.json().get("messages") or []
         if len(rows)>1:return {"ok":False,"outcome":"inconclusive","source":"gmail_messages_list","query":q,"match_count":len(rows),"error":"MULTIPLE_IDENTITY_MATCHES"}
         if len(rows)==1:
-            message_id=str(rows[0].get("id") or "");detail=requests.get(f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}",headers=headers,params={"format":"metadata","metadataHeaders":["Message-ID","To","Subject","X-AI-Ops-Command-ID"]},timeout=30)
+            message_id=str(rows[0].get("id") or "");detail=gmail_request(requests.get,f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}",headers=headers,params={"format":"metadata","metadataHeaders":["Message-ID","To","Subject","X-AI-Ops-Command-ID"]},timeout=30)
             if not detail.ok:return {"ok":False,"outcome":"inconclusive","source":"gmail_message_get","message_id":message_id,"http_status":detail.status_code,"error":detail.text[:500]}
             data=detail.json();h=_headers(data);exact_identity=h.get("message-id","").strip().lower()==identity.lower();exact_recipient=normalize_email(parseaddr(h.get("to","") )[1])==recipient;exact_command=h.get("x-ai-ops-command-id","").strip()==cmd.idempotency_key
             if not (exact_identity and exact_recipient and exact_command):return {"ok":False,"outcome":"inconclusive","source":"gmail_message_get","message_id":message_id,"identity_match":exact_identity,"recipient_match":exact_recipient,"command_match":exact_command,"error":"GMAIL_IDENTITY_MISMATCH"}
@@ -171,3 +172,4 @@ def operator_gmail_retry(command_id):
     payload=json.loads(cmd.payload_json or "{}");attempt=oa.OutreachSendAttempt.query.filter_by(idempotency_key=payload.get("send_key","")).first();lead=db.session.get(oa.OutreachLead,cmd.lead_id);result=retry_after_negative_reconciliation(lead,attempt);oa._audit_actor(cmd.lead_id,"gmail_reconciled_retry",{"predecessor_command":cmd.id,"predecessor_key":cmd.idempotency_key},{"ok":result.get("ok") is True,"result":result},"operator");db.session.commit();return jsonify(result),200 if result.get("ok") else 409
 
 oa._safe_send=hardened_safe_send
+

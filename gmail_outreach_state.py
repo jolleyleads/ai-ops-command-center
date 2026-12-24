@@ -6,6 +6,7 @@ from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
 
 import requests
+from src.recovery_policy import gmail_request
 
 from app import gmail_access_token
 from src.services import run_ai
@@ -31,7 +32,7 @@ def _auth_headers():
 def gmail_ready():
     try:
         headers = _auth_headers()
-        response = requests.get(
+        response = gmail_request(requests.get,
             "https://gmail.googleapis.com/gmail/v1/users/me/profile",
             headers=headers,
             timeout=20,
@@ -98,8 +99,8 @@ def send_tracked_email(to_email, subject, body, company, thread_id="", step="ini
         if thread_id:
             payload["threadId"] = thread_id
 
-        response = requests.post(
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        response = gmail_request(requests.post,
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",write=True,
             headers={**_auth_headers(), "Content-Type": "application/json"},
             json=payload,
             timeout=30,
@@ -117,7 +118,7 @@ def send_tracked_email(to_email, subject, body, company, thread_id="", step="ini
 
 
 def _get_message_metadata(message_id):
-    response = requests.get(
+    response = gmail_request(requests.get,
         f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}",
         headers=_auth_headers(),
         params={
@@ -138,7 +139,7 @@ def already_contacted(to_email):
     if not gmail_ready().get("ok"):
         return False
     try:
-        response = requests.get(
+        response = gmail_request(requests.get,
             "https://gmail.googleapis.com/gmail/v1/users/me/messages",
             headers=_auth_headers(),
             params={"q": f"in:sent to:{to_email} newer_than:{LOOKBACK_DAYS}d", "maxResults": 25},
@@ -161,20 +162,20 @@ def already_contacted(to_email):
 
 
 def _tracked_sent_messages():
-    response = requests.get(
+    response = gmail_request(requests.get,
         "https://gmail.googleapis.com/gmail/v1/users/me/messages",
         headers=_auth_headers(),
         params={"q": f"in:sent newer_than:{LOOKBACK_DAYS}d", "maxResults": 100},
         timeout=30,
     )
     if not response.ok:
-        return []
+        raise RuntimeError("GMAIL_TRACKED_LIST_FAILED")
 
     tracked = []
     for item in response.json().get("messages") or []:
         message = _get_message_metadata(item.get("id"))
         if not message:
-            continue
+            raise RuntimeError("GMAIL_TRACKED_METADATA_FAILED")
         headers = _header_map(message)
         if headers.get(TRACK_HEADER.lower()) != TRACK_VALUE:
             continue
@@ -183,7 +184,7 @@ def _tracked_sent_messages():
 
 
 def _get_thread(thread_id):
-    response = requests.get(
+    response = gmail_request(requests.get,
         f"https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}",
         headers=_auth_headers(),
         params={
@@ -330,4 +331,5 @@ def process_durable_followups():
 
         processed.append({"thread_id": thread_id, "status": "followup_sent", "followup_number": next_number})
 
-    return {"ok": True, "processed": processed, "tracked_threads": len(thread_ids)}
+    return {"ok": not any(x.get("status")=="error" for x in processed), "processed": processed, "tracked_threads": len(thread_ids)}
+

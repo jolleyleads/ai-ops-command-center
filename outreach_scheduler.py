@@ -88,7 +88,7 @@ def _run_scheduled_outreach_cycle():
     """Process real inbound replies before any follow-up work."""
     _oauth_diagnostics()
     # Leave Gmail quota headroom for active campaign sends and final reply checks.
-    inbound = scan_real_inbound_replies(gmail_read_interval=1.25)
+    inbound = scan_real_inbound_replies(gmail_read_interval=0)
     app.logger.info(
         "OUTREACH_INBOUND_SCHEDULER ok=%s checked=%s processed=%s",
         inbound.get("ok"),
@@ -96,11 +96,18 @@ def _run_scheduled_outreach_cycle():
         len(inbound.get("processed") or []),
     )
     if not inbound.get("ok"):
-        app.logger.warning("OUTREACH_INBOUND_SCHEDULER_ERROR %s", inbound.get("processed"))
+        app.logger.warning("OUTREACH_INBOUND_SCHEDULER_ERROR failed=%s",sum(not x.get("ok") for x in inbound.get("processed",[])))
 
     # Never deliver follow-ups while inbox reads are failing.
     followups = outreach_automation.process_due_followups() if inbound.get("ok") else {"ok":False,"processed":[],"error":"INBOUND_SCAN_FAILED"}
-    legacy_followups = process_durable_followups() if inbound.get("ok") else {"ok":False,"processed":[]}
+    if inbound.get("ok"):
+        try:
+            legacy_followups=process_durable_followups()
+        except Exception as exc:
+            db.session.rollback()
+            legacy_followups={"ok":False,"processed":[],"error":"LEGACY_"+type(exc).__name__.upper()}
+    else:
+        legacy_followups={"ok":False,"processed":[],"error":"INBOUND_SCAN_FAILED"}
     # This durable cron also resumes searches after a web process restart,
     # even when the customer has closed the page. Research never sends mail.
     from background_research import process_next_research_job
@@ -167,3 +174,4 @@ def start():
 
 if os.getenv("OUTREACH_INPROCESS_SCHEDULER", "0").strip() == "1":
     start()
+

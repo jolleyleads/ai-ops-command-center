@@ -9,6 +9,7 @@ from typing import Any, Dict
 from urllib.parse import urlparse
 
 import requests
+from src.recovery_policy import gmail_request, claim_decision, recovery_summary
 from flask import jsonify, request, Response, session, redirect, url_for
 from sqlalchemy.exc import IntegrityError
 
@@ -1008,8 +1009,8 @@ def _gmail_send(to_email: str, subject: str, body: str, thread_id: str = "") -> 
                 msg["From"] = from_email
             msg.set_content(body)
             raw = base64.urlsafe_b64encode(msg.as_bytes()).decode().rstrip("=")
-            response = requests.post(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+            response = gmail_request(requests.post,
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",write=True,
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                 json={"raw": raw, **({"threadId": thread_id} if thread_id else {})},
                 timeout=30,
@@ -1053,7 +1054,7 @@ def _gmail_thread_reply_state(thread_id: str) -> Dict[str, Any]:
     """Read full Gmail MIME bodies and deterministically detect inbound reply/opt-out."""
     try:
         token=gmail_access_token()
-        response=requests.get(
+        response=gmail_request(requests.get,
             f"https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}",
             headers={"Authorization":f"Bearer {token}"},params={"format":"full"},timeout=30,
         )
@@ -1425,15 +1426,36 @@ def send_outreach(lead_id: int):
     return jsonify({"ok": True, "lead": _serialize(lead)})
 
 
-@app.route("/api/outreach/process-followups", methods=["POST"])
+@app.route("/api/outreach/process-followups", methods=["GET","POST"])
 def process_followups():
     cron_token=os.environ.get("OUTREACH_CRON_TOKEN","").strip()
     supplied=request.headers.get("X-Outreach-Cron-Token","")
     if not cron_token or not supplied or not hmac.compare_digest(cron_token,supplied):
         return jsonify({"ok":False,"error":"unauthorized"}),401
 
-    result = process_due_followups()
-    return jsonify(result), 200 if result.get("ok") else 502
+    # The five-minute durable scheduler owns actual processing.  The HTTP cron
+    # is a watchdog, not a second competing sender (nor a long Gunicorn request).
+    # Due follow-ups are already persisted in OutreachLead, so no work is lost.
+    from automation_monitor import AutomationHeartbeat
+    from outreach_scheduler import SchedulerLease
+    now=datetime.utcnow()
+    window_key=now.strftime("%Y%m%d%H")
+    run=FollowupSchedulerRun.query.filter_by(window_key=window_key).first()
+    heartbeat=db.session.get(AutomationHeartbeat,"followups")
+    lease=db.session.get(SchedulerLease,"outreach")
+    if run and run.status=="succeeded":
+        return jsonify({"ok":True,"status":"succeeded","window_key":window_key}),200
+    if lease and lease.expires_at>now:
+        return jsonify({"ok":True,"status":"in_progress","window_key":window_key}),202
+    if heartbeat and heartbeat.checked_at>=now-timedelta(minutes=15):
+        if heartbeat.ok:
+            return jsonify({"ok":True,"status":"delegated_to_durable_scheduler","window_key":window_key}),202
+        response=jsonify({"ok":False,"status":"recovering","error":"SCHEDULER_REPORTED_FAILURE","window_key":window_key})
+        response.headers["Retry-After"]="60"
+        return response,503
+    response=jsonify({"ok":False,"status":"needs_review","error":"SCHEDULER_HEARTBEAT_STALE","window_key":window_key})
+    response.headers["Retry-After"]="60"
+    return response,503
 
 
 def process_due_followups(*, controlled_test_lead_id=None):
@@ -1448,13 +1470,46 @@ def process_due_followups(*, controlled_test_lead_id=None):
         # Isolate the acceptance run's scheduler claim; qualification, reply
         # checks, due time, suppression and send idempotency still apply.
         window_key="T"+str(controlled_test_lead_id)+":"+now.strftime("%Y%m%d")
-    run=FollowupSchedulerRun(window_key=window_key,status="running",started_at=now)
+    run=FollowupSchedulerRun(window_key=window_key,status="running",started_at=now,error=_canonical_json({"attempt":1}))
     db.session.add(run)
-    try: db.session.commit()
+    try:
+        db.session.commit()
+        attempt=1
     except IntegrityError:
         db.session.rollback()
         existing=FollowupSchedulerRun.query.filter_by(window_key=window_key).first()
-        return {"ok":bool(existing and existing.status=="succeeded"),"duplicate_run_suppressed":True,"window_key":window_key,"status":existing.status if existing else "unknown","processed_count":0,"processed":[]}
+        if not existing:
+            return {"ok":False,"error":"SCHEDULER_CLAIM_CONFLICT","processed":[]}
+        decision,attempt,wait=claim_decision(existing.status,existing.started_at,existing.completed_at,existing.error,now)
+        if decision!="retry":
+            return {"ok":decision=="succeeded","duplicate_run_suppressed":decision in {"succeeded","running"},"window_key":window_key,"status":decision,"retry_after_seconds":wait,"processed_count":0,"processed":[]}
+        run_id=existing.id
+        # Compare-and-swap protects concurrent claims; never overwrite a new worker.
+        claimed=FollowupSchedulerRun.query.filter_by(id=run_id,status=existing.status,started_at=existing.started_at).update(
+            {"status":"running","started_at":now,"completed_at":None,"error":_canonical_json({"attempt":attempt})},synchronize_session=False)
+        if not claimed:
+            db.session.rollback()
+            return {"ok":False,"status":"running","duplicate_run_suppressed":True,"window_key":window_key,"processed":[]}
+        db.session.commit()
+        run=db.session.get(FollowupSchedulerRun,run_id)
+    try:
+        processed=_process_due_followup_leads(now,controlled_test_lead_id)
+        ok=not any(x.get("status")=="error" for x in processed)
+        reason="" if ok else "FOLLOWUP_WORK_INCOMPLETE"
+    except Exception as exc:
+        db.session.rollback()
+        app.logger.exception("FOLLOWUP_PROCESSOR_FAILED type=%s",type(exc).__name__)
+        processed=[];ok=False;reason="PROCESSOR_"+type(exc).__name__.upper()
+    # Commit recovery outcome only while we still own this exact run.
+    updated=FollowupSchedulerRun.query.filter_by(id=run.id,status="running",started_at=now).update(
+        {"status":"succeeded" if ok else "failed","processed_json":_canonical_json(processed),"completed_at":datetime.utcnow(),"error":_canonical_json({"attempt":attempt,"reason":reason})},synchronize_session=False)
+    db.session.commit()
+    result={"ok":ok and bool(updated),"duplicate_run_suppressed":False,"window_key":window_key,"status":"succeeded" if ok and updated else "failed","attempt":attempt,"processed_count":len(processed),"processed":processed,"error":reason if updated else "SCHEDULER_OWNERSHIP_LOST"}
+    result["recovery"]=recovery_summary(result)
+    return result
+
+
+def _process_due_followup_leads(now, controlled_test_lead_id=None):
     due_query = OutreachLead.query.filter(
         OutreachLead.status.in_(["sent", "followup_sent"]),
         OutreachLead.follow_up_due_at.isnot(None),
@@ -1466,6 +1521,16 @@ def process_due_followups(*, controlled_test_lead_id=None):
 
     processed=[]
     for lead in leads:
+        # A provider receipt is durable before the lead's progress update. Repair
+        # that gap after a crash without ever sending the same sequence again.
+        existing=OutreachSendAttempt.query.filter_by(lead_id=lead.id,kind="followup",sequence=lead.follow_up_count+1,status="sent").first()
+        if existing and existing.message_id and existing.thread_id and normalize_email(existing.recipient)==normalize_email(lead.contact_email):
+            lead.gmail_message_id=existing.message_id;lead.gmail_thread_id=existing.thread_id
+            lead.follow_up_count+=1;lead.follow_up_due_at=(existing.updated_at or now)+timedelta(days=SECOND_FOLLOWUP_DAYS)
+            lead.status="followup_sent";lead.last_error="";lead.updated_at=now
+            processed.append({"id":lead.id,"status":"receipt_recovered","follow_up_count":lead.follow_up_count})
+            db.session.commit()
+            continue
         reply=prospect_reply_state(_gmail_thread_reply_state(lead.gmail_thread_id),lead.contact_email) if lead.gmail_thread_id else {
             "ok":False,"stop":True,"reason":"MISSING_THREAD_ID","error":"missing Gmail thread id"
         }
@@ -1478,7 +1543,7 @@ def process_due_followups(*, controlled_test_lead_id=None):
             else:
                 lead.last_error=reply.get("error") or reply.get("reason") or "reply check failed"
                 lead.updated_at=now
-                processed.append({"id":lead.id,"status":"error","hard_stop":True,"reason":reply.get("reason")})
+                processed.append({"id":lead.id,"status":"error" if reply.get("reason")=="REPLY_CHECK_FAILED" else "review_required","hard_stop":True,"reason":reply.get("reason")})
             continue
 
         permission=followup_permission(
@@ -1511,7 +1576,7 @@ def process_due_followups(*, controlled_test_lead_id=None):
             else:
                 lead.last_error=final_reply.get("error") or final_reply.get("reason") or "final reply check failed"
             lead.updated_at=now
-            processed.append({"id":lead.id,"status":lead.status,"hard_stop":True,"reason":final_reply.get("reason")})
+            processed.append({"id":lead.id,"status":"error" if not final_reply.get("ok") else lead.status,"hard_stop":True,"reason":final_reply.get("reason")})
             continue
 
         send_lead={**_serialize(lead),"subject":drafted["subject"],"body":drafted["body"]}
@@ -1520,7 +1585,8 @@ def process_due_followups(*, controlled_test_lead_id=None):
             reasons=((execution.get("gate") or {}).get("reasons") or [])+((execution.get("send_receipt") or {}).get("reasons") or [])
             lead.last_error=", ".join(reasons) or "Follow-up execution failed"
             lead.updated_at=now
-            processed.append({"id":lead.id,"status":"error","error":lead.last_error})
+            held=execution.get("stage")=="blocked" or execution.get("attempt_status") in {"uncertain","failed","pending","sent"}
+            processed.append({"id":lead.id,"status":"review_required" if held else "error","error":lead.last_error})
             continue
 
         receipt=execution["send_receipt"]
@@ -1531,11 +1597,10 @@ def process_due_followups(*, controlled_test_lead_id=None):
         lead.follow_up_due_at=now+timedelta(days=SECOND_FOLLOWUP_DAYS)
         lead.status="followup_sent";lead.last_error="";lead.updated_at=now
         processed.append({"id":lead.id,"status":"followup_sent","follow_up_count":next_number})
+        db.session.commit()
 
-    ok=not any(x.get("status")=="error" for x in processed)
-    run.status="succeeded" if ok else "failed";run.processed_json=_canonical_json(processed);run.completed_at=datetime.utcnow()
     db.session.commit()
-    return {"ok":ok,"duplicate_run_suppressed":False,"window_key":window_key,"processed_count":len(processed),"processed":processed}
+    return processed
 
 
 @app.route("/api/outreach/leads/<int:lead_id>/process-reply-booking", methods=["POST"])
@@ -1596,3 +1661,4 @@ def process_reply_booking(lead_id: int):
 def list_outreach_leads():
     leads = OutreachLead.query.order_by(OutreachLead.id.desc()).limit(200).all()
     return jsonify({"leads": [_serialize(lead) for lead in leads]})
+

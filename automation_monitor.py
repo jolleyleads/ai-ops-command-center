@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timedelta
 from flask import jsonify
 from app import app, db
+from src.recovery_policy import recovery_summary
 
 
 class AutomationHeartbeat(db.Model):
@@ -27,7 +28,7 @@ def record_cycle(inbound, followups, research, recovery=None):
             db.session.add(row)
         row.checked_at = datetime.utcnow()
         row.ok = result.get("ok") is True
-        row.detail_json = json.dumps({"processed_count": len(result.get("processed") or []) if isinstance(result.get("processed"), list) else result.get("processed", 0), "error": str(result.get("error") or "")[:200]})
+        row.detail_json = json.dumps({"processed_count": len(result.get("processed") or []) if isinstance(result.get("processed"), list) else result.get("processed", 0), "error": str(result.get("error") or "")[:200], "recovery": recovery_summary(result), "attempt": result.get("attempt"), "retry_after_seconds": result.get("retry_after_seconds")})
     db.session.commit()
 
 
@@ -38,7 +39,7 @@ def health_snapshot():
     workers = []
     for name in ("inbound", "followups", "research", "lead_recovery"):
         row = db.session.get(AutomationHeartbeat, name)
-        workers.append({"name": name, "status": "missing" if row is None else "stale" if row.checked_at < cutoff else "healthy" if row.ok else "failed", "checked_at": row.checked_at.isoformat() if row else None})
+        workers.append({"name": name, "status": "missing" if row is None else "stale" if row.checked_at < cutoff else "healthy" if row.ok else "failed", "checked_at": row.checked_at.isoformat() if row else None,"diagnostic":json.loads(row.detail_json or "{}") if row else {}})
     stalled = ResearchJob.query.filter(ResearchJob.status.in_(["queued", "running"]), ResearchJob.created_at < cutoff).count()
     uncertain = ExternalSideEffectCommand.query.filter_by(status="uncertain").count()
     replies = OutreachLead.query.filter(OutreachLead.last_error != "", OutreachLead.last_error.isnot(None)).count()
@@ -58,3 +59,4 @@ def automation_health():
     response = jsonify(health_snapshot())
     response.headers["Cache-Control"] = "no-store"
     return response
+

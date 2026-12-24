@@ -15,6 +15,7 @@ from src.company_identity import owned_host, name_key, host, shared_host
 from src.enrichment import enrich_lead, validated_payload
 from src.email_validation import apply_email_domain_check
 from outreach_bridge import QUEUE_MIN_SCORE, _candidate_urls, _clean, _outreach_search, _evidence_for_storage, _evidence_score, _public_contact_evidence, _same_company_domain, _valid_email, _verified
+from src.recovery_policy import gmail_request
 from outreach_automation import FIRST_FOLLOWUP_DAYS, OutreachLead, OutreachBookingAttempt, OperatorAuditEvent, _audit_actor, _draft_email, _gmail_thread_reply_state, _persist_reply_evidence, _route_persisted_reply, _safe_send, _store_qualification
 
 AUTOSEND_ENABLED = os.getenv("OUTREACH_AUTOSEND_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
@@ -416,7 +417,7 @@ def scan_real_inbound_replies(*, gmail_read_interval=0):
                 continue
             try:
                 pace_gmail_read()
-                response=requests.get(
+                response=gmail_request(requests.get,
                     f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{attempt.message_id}",
                     headers={"Authorization":f"Bearer {gmail_access_token()}"},
                     params={"format":"minimal"},timeout=30,
@@ -501,3 +502,4 @@ def process_inbound_replies():
     expected=os.getenv("OUTREACH_CRON_TOKEN","").strip(); supplied=request.headers.get("X-Outreach-Cron-Token","")
     if not expected or not supplied or not hmac.compare_digest(expected,supplied): return jsonify({"ok":False,"error":"unauthorized"}),401
     result=scan_real_inbound_replies(); return jsonify(result),200 if result.get("ok") else 502
+
