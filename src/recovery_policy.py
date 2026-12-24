@@ -19,9 +19,10 @@ _next_request = 0.0
 
 
 def quota_rejected(response):
-    if response.status_code == 429:
+    status = getattr(response, "status_code", 200 if getattr(response, "ok", False) else 0)
+    if status == 429:
         return True
-    if response.status_code != 403:
+    if status != 403:
         return False
     try:
         error = response.json().get("error", {})
@@ -67,10 +68,10 @@ def provider_request(call, *args, write=False, attempts=3, pause=time.sleep,
                 raise
             pause(retry_delay(n))
             continue
-        transient = quota_rejected(response) or (not write and response.status_code in TRANSIENT_HTTP)
+        transient = quota_rejected(response) or (not write and getattr(response, "status_code", 200 if getattr(response, "ok", False) else 0) in TRANSIENT_HTTP)
         if not transient or n + 1 == attempts:
             return response
-        delay = retry_delay(n, response.headers.get("Retry-After"), base=10 if quota_rejected(response) else 2)
+        delay = retry_delay(n, getattr(response, "headers", {}).get("Retry-After"), base=10 if quota_rejected(response) else 2)
         if delay is None:
             return response
         pause(delay)

@@ -91,11 +91,18 @@ def test_expired_worker_is_alerted_as_uncertain(env):
 def test_scheduler_same_hour_executes_window_only_once(env,monkeypatch):
     c=oa.app.test_client()
     headers={"X-Outreach-Cron-Token":"cron-test-token"}
-    first=c.post("/api/outreach/process-followups",headers=headers,json={})
-    second=c.post("/api/outreach/process-followups",headers=headers,json={})
-    assert first.status_code==200 and first.get_json()["duplicate_run_suppressed"] is False
-    assert second.status_code==200 and second.get_json()["duplicate_run_suppressed"] is True
-    assert oa.FollowupSchedulerRun.query.count()==1
+    calls=[]
+    monkeypatch.setattr(oa,"_process_due_followup_leads",lambda *a: calls.append(1) or [])
+    # The durable worker executes; the HTTP watchdog must never execute it.
+    stale=c.post("/api/outreach/process-followups",headers=headers,json={})
+    assert stale.status_code==503 and calls==[]
+    first=oa.process_due_followups()
+    second=oa.process_due_followups()
+    assert first["ok"] and first["duplicate_run_suppressed"] is False
+    assert second["ok"] and second["duplicate_run_suppressed"] is True
+    assert calls==[1] and oa.FollowupSchedulerRun.query.count()==1
+    status=c.get("/api/outreach/process-followups",headers=headers)
+    assert status.status_code==200 and status.get_json()["status"]=="succeeded"
 
 
 def test_scheduler_rejects_wrong_secret(env):
