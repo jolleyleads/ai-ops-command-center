@@ -176,7 +176,7 @@
     purpose.onchange=function(){
       hiringDefaultsReady=false;
       panel.querySelector('#import-intro-fields').hidden=purpose.value==='business';
-      var drafts={job:['Automation Engineering Opportunities','Hi {{first_name}},\n\nI am reaching out to inquire about automation engineering opportunities at {{company}}. I developed AutoMake AI and have hands-on experience building AI-powered workflows, API integrations and business automation systems. I would welcome the opportunity to discuss how I can contribute to your team.\n\nMatthew Jolley\nGitHub: https://github.com/jolleyleads\nPortfolio: https://automakeai.live'],partner:['Potential partnership','Hi {{first_name}},\n\nI would like to explore a potential business partnership with {{company}}.\n\nMatthew Jolley'],custom:['','']};
+      var drafts={job:['Automation Engineering Opportunities','Hi {{first_name}},\n\nI am reaching out to inquire about automation engineering opportunities at {{company}}. I developed AutoMake AI and have hands-on experience building AI-powered workflows, API integrations and business automation systems. I would welcome the opportunity to discuss how I can contribute to your team.\n\nMatthew Jolley\nGitHub: https://github.com/jolleyleads\nPortfolio: https://automakeai.live\n\nWatch a 91-second AutoMake AI walkthrough: https://automake-ai-showcase.onrender.com'],partner:['Potential partnership','Hi {{first_name}},\n\nI would like to explore a potential business partnership with {{company}}.\n\nMatthew Jolley'],custom:['','']};
       var draft=drafts[purpose.value]||['',''];subject.value=draft[0];body.value=draft[1];
       var status=panel.querySelector('#hiring-attachment-status');status.textContent='';
       if(purpose.value==='job'){

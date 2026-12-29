@@ -5,6 +5,8 @@ import re
 from src.company_identity import owned_host
 
 WEBSITE = 'https://automakeai.live'
+SHOWCASE_URL = 'https://automake-ai-showcase.onrender.com'
+SHOWCASE_LINE = f'Watch a 91-second AutoMake AI walkthrough: {SHOWCASE_URL}'
 SIGNATURE = f'Matt Jolley\nFounder | AutoMake AI\n{WEBSITE}\n757 840 9648'
 
 
@@ -104,6 +106,7 @@ def initial_email(lead, evidence, quote=''):
             'I can set up and run your inquiry and estimate follow-ups, and book appointments, so it doesn’t add another task to your day.'])
     paragraphs.extend([
         'Would you like to see a quick example?',
+        SHOWCASE_LINE,
         SIGNATURE,
         'If this is not relevant, reply unsubscribe and I will stop reaching out.',
     ])
@@ -141,7 +144,9 @@ def matches_initial_email(lead, evidence, subject, body):
     if match:
         quote = match.group(1)
     expected = initial_email(lead, evidence, quote)
-    return subject == expected['subject'] and body == expected['body']
+    # Previously reviewed introductions remain valid without changing queued copy.
+    legacy_body = expected['body'].replace(SHOWCASE_LINE + '\n\n', '', 1)
+    return subject == expected['subject'] and body in (expected['body'], legacy_body)
 
 
 def approved_initial(lead, evidence):

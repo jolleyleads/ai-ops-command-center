@@ -373,6 +373,10 @@ def email_workflow_contacts():
                 or not 1 <= len(intro['body'].strip()) <= 10000
                 or '\r' in intro['subject'] or '\n' in intro['subject']):
             return jsonify(ok=False, error='Enter a valid introduction subject and message.'), 400
+    if intro and intro['purpose'] == 'job':
+        intro = dict(intro, body=hiring_resume.with_required_links(intro['body']))
+        if len(intro['body']) > 10000:
+            return jsonify(ok=False, error='Shorten the introduction to accommodate the portfolio links.'), 400
     contacts = {}
     phones = {}
     fields = {'email': 254, 'name': 300, 'phone': 80, 'company': 300}

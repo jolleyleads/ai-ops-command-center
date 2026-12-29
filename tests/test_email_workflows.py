@@ -278,6 +278,7 @@ def test_hiring_defaults_preserved_and_pdf_attached_only_by_explicit_activation(
     from email.parser import BytesParser
     import gmail_reconciliation as gmail
     from src.hiring_resume import FILENAME
+    from src.outreach_copy import SHOWCASE_URL
 
     pdf = b'%PDF-1.7\n% fixture only'
     sha = hashlib.sha256(pdf).hexdigest()
@@ -309,7 +310,7 @@ def test_hiring_defaults_preserved_and_pdf_attached_only_by_explicit_activation(
     assert client.get('/api/chat/email-workflows/hiring-introduction').status_code in {401,403}
     response = client.post('/api/chat/email-workflows', headers=HEADERS, json={
         'contacts':[{'email':'anna@example.com','name':'Anna Recruiter','company':'Example'}],
-        'introduction':{'purpose':'job','subject':'Custom application','body':'Hi {{first_name}}, applying at {{company}}.\nGitHub: https://github.com/jolleyleads\nPortfolio: https://automakeai.live'}})
+        'introduction':{'purpose':'job','subject':'Custom application','body':'Hi {{first_name}}, applying at {{company}}.\nGitHub: https://github.com/jolleyleads'}})
     assert response.status_code == 200, response.json
     hire = response.json['contacts'][0]
     sales = add(client,'hvac@example.com')[0]
@@ -328,6 +329,9 @@ def test_hiring_defaults_preserved_and_pdf_attached_only_by_explicit_activation(
     assert attachment.get_content_type() == 'application/pdf'
     assert attachment.get_filename() == FILENAME and attachment.get_payload(decode=True) == pdf
     assert not list(sales_mail.iter_attachments())
+    assert SHOWCASE_URL in hire_mail.get_body().get_content()
+    assert 'https://automakeai.live' in hire_mail.get_body().get_content()
+    assert SHOWCASE_URL in sales_mail.get_body().get_content()
     from src.outreach_execution import validate_outreach_message
     assert 'UNSUPPORTED_URL_IN_MESSAGE' in validate_outreach_message(
         {'contact_email':'hvac@example.com'}, 'Subject', 'https://github.com/jolleyleads'
@@ -421,3 +425,31 @@ def test_named_call_import_lists_persist_and_do_not_activate(client, monkeypatch
     assert not set(lists[list_id]['contact_ids']) & set(lists[second.json['list_id']]['contact_ids'])
     assert jobs.CampaignExecutionJob.query.count() == 0
     assert app.test_client().get(url).status_code == 401
+
+
+def test_default_introductions_include_showcase_without_sending(client, monkeypatch):
+    from src.outreach_copy import SHOWCASE_URL, SHOWCASE_LINE, approved_initial, initial_email, matches_initial_email
+    from src.outreach_execution import validate_outreach_message
+    from src.hiring_resume import introduction
+    monkeypatch.setattr(oa, '_gmail_send', lambda *a: pytest.fail('Preview sent email'))
+    monkeypatch.setenv('HIRING_INTRO_SUBJECT', 'Automation opportunities')
+    monkeypatch.setenv('HIRING_INTRO_BODY', 'My existing hiring introduction.')
+    hiring = client.get('/api/chat/email-workflows/hiring-introduction', headers=HEADERS).json['introduction']
+    assert hiring == {'subject': 'Automation opportunities',
+                      'body': 'My existing hiring introduction.\n\nPortfolio: https://automakeai.live\n\n' + SHOWCASE_LINE}
+    monkeypatch.setenv('HIRING_INTRO_BODY', hiring['body'])
+    assert introduction()['body'].count(SHOWCASE_URL) == 1
+    row = add(client, 'owner@example.com')[0]
+    preview = client.get('/api/chat/email-workflows/'+row['id']+'/preview',headers=HEADERS).json['preview']
+    assert preview['body'].count(SHOWCASE_URL) == 1
+    assert 'https://automakeai.live' in preview['body'] and 'unsubscribe' in preview['body']
+    assert validate_outreach_message({'contact_email': row['email']}, preview['subject'], preview['body'])['ok']
+    assert 'UNSUPPORTED_URL_IN_MESSAGE' in validate_outreach_message(
+        {'contact_email': row['email']}, preview['subject'], preview['body'] + '\nhttps://made-up.example/demo')['reasons']
+    lead = db.session.get(oa.OutreachLead, row['lead_id'])
+    draft = initial_email(lead, [])
+    legacy = draft['body'].replace(SHOWCASE_LINE + '\n\n', '', 1)
+    lead.subject, lead.body = draft['subject'], legacy
+    assert matches_initial_email(lead, [], lead.subject, lead.body)
+    assert approved_initial(lead, [])['body'] == legacy
+    assert not jobs.CampaignExecutionJob.query.count()

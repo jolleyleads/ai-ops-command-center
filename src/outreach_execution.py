@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict
 from urllib.parse import urlparse
-from src.outreach_copy import WEBSITE
+from src.outreach_copy import WEBSITE, SHOWCASE_URL
 
 EMAIL_RE=re.compile(r"(?i)^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$")
 URL_RE=re.compile(r"https?://[^\s)>]+",re.I)
@@ -36,9 +36,9 @@ def validate_outreach_message(lead:Dict[str,Any],subject:Any,body:Any, *, approv
         evidence_text=evidence
     else:
         evidence_text=str(evidence)
-    # URLs must be source-backed or the owner's explicitly approved website.
+    # URLs must be source-backed or the owner's explicitly approved website or showcase.
     for u in URL_RE.findall(body):
-        if u != WEBSITE and u not in approved_urls and u not in evidence_text and u!=_clean(lead.get("source_url"),1800):
+        if u not in (WEBSITE, SHOWCASE_URL) and u not in approved_urls and u not in evidence_text and u!=_clean(lead.get("source_url"),1800):
             reasons.append("UNSUPPORTED_URL_IN_MESSAGE");break
 
     # Never execute an outreach send for a record carrying an opt-out signal.
