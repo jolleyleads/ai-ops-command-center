@@ -30,13 +30,13 @@
 <footer>AutoMake AI &nbsp;·&nbsp; Ask. Automate. Execute.</footer>
 <script>
 // Set to a reviewed, shareable direct video URL or a relative deployed MP4 path.
-const demoSource = "./automake-walkthrough.mp4?v=1bc6baff";
+const demoSource = "./automake-walkthrough.mp4?v=d8d0f958";
 if (demoSource) {
  const video = document.getElementById("demo-video");
  const placeholder = document.getElementById("video-placeholder");
  const status = document.getElementById("video-status");
  video.addEventListener("error", () => {video.hidden=true;placeholder.hidden=false;status.textContent="Video temporarily unavailable";placeholder.querySelector("strong").textContent="Video temporarily unavailable";placeholder.querySelector("p").textContent="Please check back shortly.";});
- video.src=demoSource;video.hidden=false;placeholder.hidden=true;status.textContent="1:31 · Narrated product demo";
+ video.src=demoSource;video.hidden=false;placeholder.hidden=true;status.textContent="1:18 · Narrated product demo";
 }
 </script>
 </body>
