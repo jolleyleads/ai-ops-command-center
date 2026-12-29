@@ -19,6 +19,7 @@
 <div class="media"><div class="empty" id="video-placeholder"><div class="playmark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5l12 7-12 7z"/></svg></div><strong>Walkthrough coming soon</strong><p>The demo video will be available here.</p></div><video id="demo-video" controls playsinline preload="metadata" hidden aria-label="AutoMake AI product walkthrough"></video></div>
 <div class="video-bottom"><strong id="video-title">AutoMake AI · Platform demo</strong><span id="video-status">Video pending upload</span></div>
 </section>
+<p style="margin:14px 2px;color:var(--muted);font-size:13px;">Recorded in the actual AutoMake interface using fictional records and simulated provider responses. No live outreach was sent.</p>
 <section class="skills" aria-label="Project capabilities">
 <article class="card"><span class="num">01 / DISCOVER</span><h2>Lead research & enrichment</h2><p>Collect and organize business prospects with relevant contact data.</p></article>
 <article class="card"><span class="num">02 / AUTOMATE</span><h2>AI-assisted workflows</h2><p>Python, API integrations, approval controls and scheduled follow-up logic.</p></article>
@@ -29,13 +30,13 @@
 <footer>AutoMake AI &nbsp;·&nbsp; Ask. Automate. Execute.</footer>
 <script>
 // Set to a reviewed, shareable direct video URL or a relative deployed MP4 path.
-const demoSource = "";
+const demoSource = "./automake-walkthrough.mp4";
 if (demoSource) {
  const video = document.getElementById("demo-video");
  const placeholder = document.getElementById("video-placeholder");
  const status = document.getElementById("video-status");
  video.addEventListener("error", () => {video.hidden=true;placeholder.hidden=false;status.textContent="Video temporarily unavailable";placeholder.querySelector("strong").textContent="Video temporarily unavailable";placeholder.querySelector("p").textContent="Please check back shortly.";});
- video.src=demoSource;video.hidden=false;placeholder.hidden=true;status.textContent="Watch the walkthrough";
+ video.src=demoSource;video.hidden=false;placeholder.hidden=true;status.textContent="1:31 · Narrated product demo";
 }
 </script>
 </body>
